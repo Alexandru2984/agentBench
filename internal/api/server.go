@@ -1,0 +1,276 @@
+package api
+
+import (
+	"context"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Alexandru2984/agentbench/internal/auth"
+	"github.com/Alexandru2984/agentbench/internal/config"
+	"github.com/Alexandru2984/agentbench/internal/store"
+	"github.com/gin-gonic/gin"
+)
+
+type Server struct {
+	cfg      config.Config
+	store    *store.Store
+	auth     *auth.Service
+	logger   *slog.Logger
+	assets   fs.FS
+	limiter  *rateLimiter
+	ingest   chan ingestJob
+	sse      *liveBroker
+	shutdown context.CancelFunc
+	handler  http.Handler
+}
+
+func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets fs.FS) *Server {
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker()}
+	router.Use(s.requestMiddleware())
+	router.SetTrustedProxies(cfg.TrustedProxies)
+	router.GET("/healthz", s.health)
+	router.GET("/readyz", s.ready)
+	s.routes(router)
+	router.NoRoute(s.spa)
+	s.handler = router
+	s.shutdown = s.startWorkers()
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+
+func (s *Server) Close(ctx context.Context) {
+	if s.shutdown != nil {
+		s.shutdown()
+	}
+	close(s.ingest)
+}
+
+func (s *Server) BootstrapOwner(ctx context.Context, email, password string) (auth.User, bool, error) {
+	return s.auth.Bootstrap(ctx, email, password)
+}
+
+func (s *Server) routes(router *gin.Engine) {
+	v1 := router.Group("/api/v1")
+	v1.Use(s.apiHeaders())
+	v1.GET("/auth/status", s.authStatus)
+	v1.POST("/auth/bootstrap", s.loginRateLimit(), s.bootstrap)
+	v1.POST("/auth/login", s.loginRateLimit(), s.login)
+	v1.POST("/auth/logout", s.requireAuth(), s.logout)
+	v1.GET("/auth/session", s.requireAuth(), s.session)
+	v1.POST("/auth/csrf", s.requireAuth(), s.rotateCSRF)
+	v1.POST("/auth/password", s.requireAuth(), s.requireCSRF(), s.changePassword)
+	v1.GET("/auth/security-events", s.requireAuth(), s.securityEvents)
+
+	private := v1.Group("")
+	private.Use(s.requireAuth(), s.requireCSRF())
+	private.GET("/overview", s.overview)
+	private.GET("/analytics/tokens", s.tokenAnalytics)
+	private.GET("/analytics/dimensions", s.dimensionAnalytics)
+	private.GET("/analytics/subscriptions", s.subscriptionAnalytics)
+	private.GET("/sessions", s.listSessions)
+	private.GET("/sessions/:id", s.sessionDetail)
+	private.GET("/sessions/:id/timeline", s.sessionTimeline)
+	private.GET("/live", s.live)
+	private.GET("/resources", s.resources)
+	private.GET("/integrations", s.integrations)
+	private.POST("/integrations/opencode/collect", s.collectOpenCode)
+	private.POST("/imports", s.importFile)
+	private.GET("/imports", s.listImports)
+	private.GET("/export/usage.csv", s.exportUsageCSV)
+	private.GET("/collectors", s.listCollectors)
+	private.POST("/collectors", s.createCollector)
+	private.DELETE("/collectors/:id", s.revokeCollector)
+	private.POST("/hosts", s.createHost)
+	private.GET("/projects", s.listProjects)
+	private.POST("/projects", s.createProject)
+	private.DELETE("/projects/:id", s.deleteProject)
+	private.POST("/projects/:id/git-snapshot", s.gitSnapshot)
+	private.GET("/git-snapshots", s.listGitSnapshots)
+	private.GET("/subscriptions", s.listSubscriptions)
+	private.POST("/subscriptions", s.createSubscription)
+	private.PATCH("/subscriptions/:id", s.updateSubscription)
+	private.DELETE("/subscriptions/:id", s.deleteSubscription)
+	private.GET("/pricing", s.listPricing)
+	private.POST("/pricing", s.createPricing)
+	private.DELETE("/pricing/:id", s.deletePricing)
+	private.GET("/quotas", s.listQuotas)
+	private.POST("/quotas", s.createQuota)
+	private.GET("/benchmarks", s.listBenchmarks)
+	private.POST("/benchmarks", s.createBenchmark)
+	private.GET("/benchmark-runs", s.listBenchmarkRuns)
+	private.POST("/benchmark-runs", s.createBenchmarkRun)
+	private.PATCH("/benchmark-runs/:id", s.updateBenchmarkRun)
+	private.POST("/quality-reports", s.importQualityReport)
+	private.GET("/notifications", s.listNotifications)
+	private.POST("/notifications/:id/read", s.markNotificationRead)
+	private.GET("/settings", s.getSettings)
+	private.PATCH("/settings", s.updateSettings)
+	private.POST("/retention/run", s.runRetention)
+	private.DELETE("/data", s.deleteData)
+	private.GET("/admin/users", s.requireAdmin(), s.listUsers)
+	private.PATCH("/admin/users/:id", s.requireAdmin(), s.updateUser)
+
+	ingest := v1.Group("/ingest")
+	ingest.Use(s.requireCollector(), s.ingestRateLimit())
+	ingest.POST("/events", s.ingestEvents)
+	ingest.POST("/opencode/stats", s.ingestOpenCodeStats)
+	ingest.POST("/opencode/sessions", s.ingestOpenCodeSessions)
+	ingest.POST("/resources", s.ingestResources)
+	ingest.POST("/heartbeat", s.heartbeat)
+
+	otlp := v1.Group("/otlp")
+	otlp.Use(s.requireCollector(), s.ingestRateLimit())
+	otlp.POST("/v1/metrics", s.otlpMetrics)
+	otlp.POST("/v1/logs", s.otlpLogs)
+}
+
+func (s *Server) health(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) }
+
+func (s *Server) ready(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.Pool.Ping(ctx); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ready", "queue_depth": len(s.ingest), "queue_capacity": cap(s.ingest)})
+}
+
+func (s *Server) requestMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		requestID := c.GetHeader("X-Request-ID")
+		if len(requestID) < 8 || len(requestID) > 64 || strings.ContainsAny(requestID, "\r\n") {
+			requestID = randomID()
+		}
+		c.Set("requestID", requestID)
+		c.Header("X-Request-ID", requestID)
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+		c.Next()
+		s.logger.Info("http request", "request_id", requestID, "method", c.Request.Method, "path", c.Request.URL.Path, "status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(), "client", c.ClientIP())
+	}
+}
+
+func (s *Server) apiHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Vary", "Cookie, Authorization")
+		c.Next()
+	}
+}
+
+func (s *Server) spa(c *gin.Context) {
+	if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.Method != http.MethodGet {
+		respondError(c, http.StatusNotFound, "not_found", "Resource not found")
+		return
+	}
+	if s.assets == nil {
+		c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte("AgentBench API is running. Build the frontend to enable the dashboard."))
+		return
+	}
+	path := strings.TrimPrefix(c.Request.URL.Path, "/")
+	if path == "" {
+		path = "index.html"
+	}
+	if data, err := fs.ReadFile(s.assets, path); err == nil && !strings.Contains(path, "..") {
+		if strings.HasPrefix(path, "assets/") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		c.Data(http.StatusOK, mimeType(path), data)
+		return
+	}
+	data, err := fs.ReadFile(s.assets, "index.html")
+	if err != nil {
+		respondError(c, http.StatusNotFound, "not_found", "Frontend asset not found")
+		return
+	}
+	c.Header("Cache-Control", "no-cache")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+}
+
+func mimeType(path string) string {
+	switch {
+	case strings.HasSuffix(path, ".js"):
+		return "text/javascript; charset=utf-8"
+	case strings.HasSuffix(path, ".css"):
+		return "text/css; charset=utf-8"
+	case strings.HasSuffix(path, ".svg"):
+		return "image/svg+xml"
+	case strings.HasSuffix(path, ".png"):
+		return "image/png"
+	case strings.HasSuffix(path, ".webmanifest"):
+		return "application/manifest+json"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func randomID() string {
+	return time.Now().UTC().Format("20060102150405.000000000") + "-" + strings.ReplaceAll(time.Now().Format("000000"), " ", "")
+}
+
+type rateEntry struct {
+	window time.Time
+	count  int
+}
+
+type rateLimiter struct {
+	mu      sync.Mutex
+	entries map[string]rateEntry
+}
+
+func newRateLimiter() *rateLimiter { return &rateLimiter{entries: make(map[string]rateEntry)} }
+
+func (l *rateLimiter) allow(key string, limit int, window time.Duration) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if len(l.entries) > 10000 {
+		for k, entry := range l.entries {
+			if now.Sub(entry.window) > 2*window {
+				delete(l.entries, k)
+			}
+		}
+	}
+	entry := l.entries[key]
+	if now.Sub(entry.window) >= window {
+		entry = rateEntry{window: now}
+	}
+	entry.count++
+	l.entries[key] = entry
+	return entry.count <= limit
+}
+
+func (s *Server) loginRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !s.limiter.allow("login:"+c.ClientIP(), 10, time.Minute) {
+			respondError(c, http.StatusTooManyRequests, "rate_limited", "Too many attempts; try again later")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) ingestRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		identity := currentIdentity(c)
+		if !s.limiter.allow("ingest:"+identity.CollectorID, 120, time.Minute) {
+			respondError(c, http.StatusTooManyRequests, "rate_limited", "Ingestion rate limit exceeded")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
