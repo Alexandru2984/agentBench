@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Alexandru2984/agentbench/internal/adapters"
+)
+
+const version = "0.1.0"
+
+type envelope struct {
+	Path  string          `json:"path"`
+	Body  json.RawMessage `json:"body"`
+	Count int             `json:"count"`
+}
+
+type collector struct {
+	server    string
+	token     string
+	client    *http.Client
+	spool     *spool
+	logger    *slog.Logger
+	resources *resourceSampler
+}
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := run(logger); err != nil {
+		logger.Error("collector stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	server := strings.TrimRight(os.Getenv("AGENTBENCH_SERVER"), "/")
+	token := os.Getenv("AGENTBENCH_COLLECTOR_TOKEN")
+	parsed, err := url.Parse(server)
+	if err != nil || token == "" || parsed.Host == "" || parsed.Scheme != "https" && !loopbackHTTP(parsed) {
+		return errors.New("AGENTBENCH_SERVER must use HTTPS (or loopback HTTP) and AGENTBENCH_COLLECTOR_TOKEN is required")
+	}
+	spoolPath := os.Getenv("AGENTBENCH_SPOOL")
+	if spoolPath == "" {
+		spoolPath = "agentbench-collector.spool"
+	}
+	buffer, err := openSpool(spoolPath, 2000)
+	if err != nil {
+		return err
+	}
+	interval := durationEnv("AGENTBENCH_OPENCODE_INTERVAL", 60*time.Second)
+	resourceInterval := durationEnv("AGENTBENCH_RESOURCE_INTERVAL", 30*time.Second)
+	if interval < 15*time.Second || resourceInterval < 15*time.Second {
+		return errors.New("collection intervals must be at least 15 seconds")
+	}
+	c := &collector{server: server, token: token, client: &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, MaxIdleConns: 2, IdleConnTimeout: 60 * time.Second}}, spool: buffer, logger: logger, resources: newResourceSampler()}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	c.heartbeat(ctx, "")
+	c.flush(ctx)
+	if os.Getenv("AGENTBENCH_OPENCODE_ENABLED") != "false" {
+		c.collectOpenCode(ctx)
+	}
+	if os.Getenv("AGENTBENCH_RESOURCES_ENABLED") != "false" {
+		c.collectResources(ctx)
+	}
+	opencodeTicker := time.NewTicker(interval)
+	resourceTicker := time.NewTicker(resourceInterval)
+	heartbeatTicker := time.NewTicker(30 * time.Second)
+	flushTicker := time.NewTicker(15 * time.Second)
+	defer opencodeTicker.Stop()
+	defer resourceTicker.Stop()
+	defer heartbeatTicker.Stop()
+	defer flushTicker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			c.heartbeat(context.Background(), "collector shutting down")
+			return nil
+		case <-opencodeTicker.C:
+			if os.Getenv("AGENTBENCH_OPENCODE_ENABLED") != "false" {
+				c.collectOpenCode(ctx)
+			}
+		case <-resourceTicker.C:
+			if os.Getenv("AGENTBENCH_RESOURCES_ENABLED") != "false" {
+				c.collectResources(ctx)
+			}
+		case <-heartbeatTicker.C:
+			c.heartbeat(ctx, "")
+		case <-flushTicker.C:
+			c.flush(ctx)
+		}
+	}
+}
+
+func loopbackHTTP(parsed *url.URL) bool {
+	return parsed.Scheme == "http" && (parsed.Hostname() == "127.0.0.1" || parsed.Hostname() == "localhost" || parsed.Hostname() == "::1")
+}
+
+func durationEnv(key string, fallback time.Duration) time.Duration {
+	seconds, err := strconv.Atoi(os.Getenv(key))
+	if err != nil {
+		return fallback
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func (c *collector) collectOpenCode(ctx context.Context) {
+	runCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	stats, err := adapters.CollectOpenCodeStats(runCtx, adapters.ExecRunner{}, 0)
+	if err != nil {
+		c.logger.Warn("OpenCode stats collection failed", "error", err)
+		return
+	}
+	statsBody, _ := json.Marshal(stats)
+	c.spool.add(envelope{Path: "/api/v1/ingest/opencode/stats", Body: statsBody, Count: 1})
+	sessions, err := adapters.CollectOpenCodeSessions(runCtx, adapters.ExecRunner{}, 1)
+	if err != nil {
+		c.logger.Warn("OpenCode session collection failed", "error", err)
+		return
+	}
+	for start := 0; start < len(sessions); start += 100 {
+		end := start + 100
+		if end > len(sessions) {
+			end = len(sessions)
+		}
+		body, _ := json.Marshal(map[string]any{"sessions": sessions[start:end]})
+		c.spool.add(envelope{Path: "/api/v1/ingest/opencode/sessions", Body: body, Count: end - start})
+	}
+	c.flush(ctx)
+}
+
+func (c *collector) collectResources(ctx context.Context) {
+	sample, err := c.resources.Sample(ctx)
+	if err != nil {
+		c.logger.Debug("resource sample unavailable", "error", err)
+		return
+	}
+	body, _ := json.Marshal(map[string]any{"samples": []resourceSample{sample}})
+	c.spool.add(envelope{Path: "/api/v1/ingest/resources", Body: body, Count: 1})
+}
+
+func (c *collector) heartbeat(ctx context.Context, message string) {
+	body, _ := json.Marshal(map[string]string{"version": version, "error": message})
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := c.send(requestCtx, envelope{Path: "/api/v1/ingest/heartbeat", Body: body}); err != nil {
+		c.logger.Debug("heartbeat failed", "error", err)
+	}
+}
+
+func (c *collector) flush(ctx context.Context) {
+	for c.spool.len() > 0 {
+		item := c.spool.first()
+		if err := c.send(ctx, item); err != nil {
+			c.logger.Debug("spool delivery deferred", "queued_events", c.spool.len(), "error", err)
+			return
+		}
+		c.spool.removeFirst()
+	}
+}
+
+func (c *collector) send(ctx context.Context, item envelope) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+item.Path, bytes.NewReader(item.Body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+c.token)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "AgentBench-Collector/"+version)
+	response, err := c.client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	if response.StatusCode >= 400 && response.StatusCode < 500 && response.StatusCode != http.StatusTooManyRequests {
+		c.logger.Error("server rejected telemetry; dropping invalid envelope", "status", response.StatusCode, "path", item.Path)
+		return nil
+	}
+	if response.StatusCode >= 300 {
+		return fmt.Errorf("server returned %s", response.Status)
+	}
+	return nil
+}
