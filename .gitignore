@@ -1,0 +1,34 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime data
+/data/
+/backups/
+*.db
+*.sqlite
+*.sqlite3
+
+# Dependencies and builds
+node_modules/
+web/node_modules/
+web/dist/
+dist/
+bin/
+coverage/
+coverage.out
+playwright-report/
+test-results/
+
+# Logs and temporary files
+*.log
+*.tmp
+.DS_Store
+
+# Local telemetry and exports must never be committed
+/fixtures/private/
+/imports/
+/exports/
