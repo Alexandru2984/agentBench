@@ -2,6 +2,25 @@
 
 All notable changes are documented here in English.
 
+## 0.1.1 — 2026-12-10
+
+### Fixed
+
+- Serve the root HTML entry as `text/html` instead of downloading it, with complete asset MIME, HEAD, cache and missing-asset handling.
+- Keep SSE alive beyond the old global 30-second write timeout while bounding ordinary request contexts.
+- Prevent orphan telemetry after scoped host/project deletion and report nonexistent deletion targets accurately.
+- Fix PostgreSQL interval encoding in retention jobs.
+- Fix subscription request filtering, pricing placeholder count, nullable quality-report associations and mixed-currency totals.
+- Fix React logout navigation, post-await form reset, locale/timezone application, Git end-date handling and Git buttons for unregistered projects.
+- Reject silent canonical-import truncation and non-USD API-equivalent pricing.
+
+### Added
+
+- Root/assets/HEAD regression tests and three real Chromium workflows, including production verification.
+- Linux logical process I/O and host block-layer counters, per-sample/daily deltas and PID-reset handling.
+- Official OpenCode Go rolling/weekly/monthly quota sync with an explicit `Usage:Read` key.
+- Secure one-time password recovery tokens with expiry, session revocation and optional Resend delivery.
+
 ## 0.1.0 — 2026-12-09
 
 ### Added

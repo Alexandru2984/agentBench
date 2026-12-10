@@ -92,6 +92,19 @@ Status legend: `[ ]` pending, `[~]` in progress, `[x]` implemented and checked, 
 - [x] Remove synthetic smoke data; no unrelated service was modified or restarted by AgentBench operations.
 - [x] Final implementation report, final commit/push and CI result confirmation.
 
+## Corrective functional audit — 2026-12-10
+- [x] Reproduce root download on loopback/public and fix HTML MIME without proxy workarounds.
+- [x] Complete asset MIME/HEAD/path/cache/missing-asset behavior and backend HTTP regressions.
+- [x] Start browser coverage at `/`, verify assets/React/nested routes and capture real screenshots.
+- [x] Keep SSE alive beyond 30 seconds and verify public reconnection/heartbeat behavior.
+- [x] Audit and fix retention, scoped deletion, imports, currency grouping, Git, locale/timezone and logout workflows.
+- [x] Add secure one-time password recovery with optional Resend delivery.
+- [x] Add Linux process/host I/O counters, deltas and PID-reset safeguards.
+- [x] Implement official OpenCode Go quota sync with explicit `Usage:Read` configuration.
+- [x] Reconcile real Kimi/DeepSeek usage and verify collector restart idempotency.
+- [x] Run three Chromium workflows, race/vet/security scans and public authenticated production verification.
+- [x] Confirm final GitHub Actions and close the corrective report.
+
 ## Current resume point
 
 Production is operational at `https://usage.micutu.com`. Backend and collector are active, real OpenCode telemetry is collected, and the synthetic production smoke source has been deleted. GitHub Actions run `48453455602` is green and `docs/implementation-report.md` contains the final evidence and limitations.

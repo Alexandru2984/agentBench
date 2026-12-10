@@ -9,7 +9,7 @@ It is designed for developers who run several agents across multiple projects an
 - **Usage:** input, output, cache-read, cache-write and reasoning tokens, requests/turns where exposed, sessions, harness-reported costs and coverage.
 - **Sessions:** harness/provider/model/project/host identity, observed states, wall-clock duration, recent activity, errors, tools and available request timing.
 - **Comparisons:** time-series and model/provider/harness/project/host distributions with source precedence and no subjective rankings.
-- **Local resources:** host CPU, memory, load, disk and shared-harness RSS/CPU on Linux, with explicit attribution limits.
+- **Local resources:** host CPU, memory, load, disk and shared-harness RSS/CPU on Linux, plus logical process I/O and host block-layer read/write counters with per-sample/daily deltas and explicit attribution limits.
 - **Engineering outcomes:** read-only Git activity, bounded JUnit/LCOV/SARIF summaries and versioned manual benchmark runs.
 - **Value:** fixed subscriptions, manual quota snapshots, effective-dated API-equivalent prices and observed cost/usage ratios.
 - **Operations:** collector enrollment and revocation, SSE updates with polling fallback, imports/exports, retention, notifications, administration and security events.
@@ -142,6 +142,11 @@ The Vite proxy expects the Go server on `127.0.0.1:18120`.
 
 ## OpenCode setup
 
+### OpenCode Go official quota snapshots
+
+The documented `https://opencode.ai/inference/go/v1/usage` endpoint is supported for rolling five-hour, weekly and monthly percentages. Create an explicit OpenCode Go API key with **Usage:Read** permission and set `AGENTBENCH_OPENCODE_GO_API_KEY` in the protected server environment. AgentBench never extracts the existing OpenCode OAuth/session credentials. Select an OpenCode subscription in **Quota snapshots** and choose **Sync official Go quota**. Without the key, manual snapshots remain available and the UI states the exact requirement. Rounded percentages are never converted into a fixed token allowance.
+
+
 No global configuration, plugin, restart or session-file modification is required.
 
 1. Sign in and select **Collect OpenCode** on the overview or integrations page.
@@ -264,10 +269,12 @@ Read [security/threat model](docs/security.md) and [privacy/compliance](docs/com
 - OTLP gRPC/protobuf and cumulative histogram ingestion are not implemented; use delta histograms and HTTP/JSON. Cumulative numeric sums are checkpointed.
 - Historical OpenCode session snapshots are cumulative, not per-request traces. Exact request timing and tool intervals require an event-level source.
 - Host resource sampling currently runs on Linux. Cross-compilation success does not imply Windows/macOS runtime validation.
-- Password reset/email verification, TOTP and webhooks are not included in this release. Authentication remains private and application-enforced.
+- Password reset is implemented with one-time hashed tokens and optional Resend delivery. Email verification, TOTP, recovery codes and webhooks are not included. Authentication remains private and application-enforced.
 - Email requires a dedicated Resend credential and explicit opt-in. No email is sent when unconfigured.
 - Benchmarks are manually initiated; repeated-run statistical analysis is descriptive and does not prove a universal model winner.
 - AgentBench does not claim universal legal compliance or provider-contract clearance. Users remain responsible for their provider terms and configured sources.
+
+See the requirement-by-requirement evidence in [feature coverage](docs/feature-coverage.md).
 
 ## Roadmap
 

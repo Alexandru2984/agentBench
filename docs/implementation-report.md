@@ -205,3 +205,76 @@ DocForge files were not read or modified, and no DocForge command/process was ru
 GitHub Actions run `48453455602` completed successfully after the backend asset-build workflow fix. Final application commit before this documentation report: `7978a82` (`Fix backend CI asset build`). This report is the final documentation milestone.
 
 A production custom-format backup was created with `pg_dump` and its manifest was successfully read with `pg_restore --list` (113,902 bytes at verification time). No destructive restore was performed. The backup is stored outside Git under `/home/micu/agentbench/backups/`.
+
+## Corrective functional audit — 2026-12-10
+
+### Production failure and root cause
+
+The initial production declaration was premature: opening `/` downloaded the entry document. Direct GET observation confirmed `Content-Type: application/octet-stream` on loopback and the public domain. `mimeType()` had no HTML case, while the `/login` fallback happened to set the correct type explicitly. A second HTTP defect returned 404 for HEAD requests, and unknown API 404s lacked `no-store`.
+
+Previous verification missed the user-visible failure because Playwright began at `/login`, backend smoke checked status/readiness rather than MIME/rendering, and the compilation/CI checks did not establish the served entry's usability. No NGINX or Cloudflare workaround was used.
+
+### Corrective changes
+
+- Complete deterministic MIME handling for HTML, JS, CSS, images, JSON/XML/text, manifests, fonts and icons, with Go MIME lookup for other supported formats.
+- GET/HEAD support, safe normalized asset paths, no-cache HTML, immutable hashed assets and 404 for missing static assets instead of misleading SPA HTML.
+- Correct API 404 cache headers and method rejection.
+- `WriteTimeout=0` for long-lived SSE, with 30-second context deadlines on ordinary requests.
+- Scoped host/project deletion now removes associated telemetry transactionally and nonexistent deletion scopes return 404.
+- Retention uses `make_interval(days => $2::int)`, fixing the production 500 caused by parameter typing.
+- Canonical imports reject overflow rather than silently truncating after 100 events.
+- API-equivalent prices explicitly require USD; subscription spending is grouped by currency rather than added across currencies.
+- Repository registration is independent of snapshot history, and Git actions appear only for registered repositories.
+- Git end dates include the selected day; quality-report `datetime-local` values are converted to RFC3339.
+- Locale/timezone preferences now drive `Intl` formatting. Logout uses a full sign-in redirect after session cleanup, avoiding the React Router race.
+- Secure password recovery added: 256-bit one-time tokens, SHA-256 storage, 30-minute expiry, reuse prevention, session revocation and optional Resend delivery with non-enumerating responses.
+- Resource collection adds logical process I/O, host base-device block I/O, per-sample/daily deltas and PID/start-time reset handling. No parent/child aggregation or NAND-wear claim was introduced.
+- Official OpenCode Go quota sync added for rolling/weekly/monthly percentages, using only an explicit dedicated `Usage:Read` key.
+
+### Regression coverage
+
+`internal/api/frontend_test.go` verifies real HTTP status/MIME/body/cache/security behavior for root, index, HEAD, JS/CSS/SVG/manifest/font, robots/sitemap, nested routes, missing assets, unknown APIs and unsupported methods. It fails against the original root defect.
+
+`internal/api/live_test.go` keeps SSE alive through two heartbeats (40.6 seconds). Resource tests verify first-sample baselines and correct deltas. Other tests cover reset-token expiry/reuse/session revocation, non-USD pricing, missing deletion targets and quota configuration requirements.
+
+Three Playwright workflows now begin with the root URL and cover landing, React/assets, login, authenticated dashboard, nested refresh, filters, themes, search/sort, Git, collectors, integrations, administration, locale/timezone, retention, logout/recovery, subscriptions/pricing/quotas, benchmarks, JUnit, CSV, keyboard and mobile. Expected authentication challenges, navigation aborts and third-party CSP blocks are distinguished from application errors.
+
+### Actual OpenCode reconciliation
+
+The collector was active before and after the audit. A deliberate collector-only restart preserved exactly 6 daily rows, 2 usage events and 2 sessions; no duplicate source/event IDs appeared. Current-day rows for `deepseek-v4.1-flash` and `kimi-k3.1-pro` matched the official `opencode stats --days 0 --json` values field-for-field at reconciliation time. `provider=opencode-go` and `harness=opencode` remain distinct, with original model IDs preserved and no single-model attribution.
+
+Official daily stats take precedence over same-day cumulative session snapshots. Reasoning is included in output and cache write was observed as zero rather than unavailable. Older-day snapshot differences are legitimate coverage/timing differences and were not adjusted to force equality.
+
+### Public production verification
+
+The corrected binary and collector were built separately, actual running executables were preserved under `backups/`, and only the two AgentBench services were restarted. Migrations `004_resource_io` and `005_password_resets` were applied without resetting data.
+
+On `https://usage.micutu.com`, Chromium verified:
+
+- `/` returns 200 and `text/html; charset=utf-8`, with no download and visible React landing content.
+- Login and the authenticated dashboard render with ECharts and real Kimi/DeepSeek telemetry.
+- Nested session routes survive refresh; real resource samples include agent and host write counters and available deltas.
+- SSE remains `readyState=1` after 35 seconds.
+- Robots/sitemap MIME, missing-asset 404, anonymous 401 and logout work.
+- Mobile width 390px has zero horizontal overflow. Real screenshots were saved only under `/tmp/opencode/`, never committed.
+
+The only console messages were expected CSP blocks for Cloudflare's injected analytics scripts, including inline injection. No application exception, unexpected download, unexpected asset failure or CSP failure for AgentBench's own bundles occurred. CSP was not weakened to allow third-party analytics.
+
+Final local verification also passed `go test -race ./...`, `go vet`, frontend tests/build and `govulncheck`/npm audit (no called-code/known production dependency findings at scan time). This is not a zero-vulnerability or external-penetration-test claim.
+
+### Current feature coverage and remaining limitations
+
+See `docs/feature-coverage.md` for requirement-by-requirement status. TOTP/recovery codes, advanced repeated-run statistics, full plan-history/invitations, advanced quality history, non-Linux runtime validation, Firefox/WebKit runs and physical SSD wear remain unimplemented or limited. The cumulative numeric checkpoint/event durability limitation remains documented. OpenCode Go sync needs an explicit key; Resend delivery needs dedicated configuration.
+
+### Corrective commits and rollback
+
+- `06aa09d` — frontend serving and SSE timeouts.
+- `1d80d9e` — quota and resource IO metrics.
+- `3bd3cab` — secure password recovery.
+- `587c36d` — management workflows and retention.
+- `6143e5b` — portable synthetic Git fixture for local and hosted browser runners.
+- Documentation/final verification is committed after the final CI result.
+
+Final GitHub Actions run `48545436843` completed successfully: backend/vet/race/govulncheck, frontend/typecheck/tests/build/audit, collector cross-builds and all three Chromium workflows passed. The earlier CI-only failure came from a hardcoded host repository path; it was fixed with an isolated synthetic Git repository under Playwright's test-results directory.
+
+Rollback remains scoped: stop AgentBench, restore `backups/agentbench-pre-functional-audit` and/or `backups/agentbench-collector-pre-functional-audit`, restart only the corresponding service, and verify `/readyz` and `/`. The pre-MIME backend is also preserved as `backups/agentbench-pre-mime-fix`. Additive migrations need not be dropped. No NGINX/Cloudflare/PostgreSQL/shared-service change is required for rollback.

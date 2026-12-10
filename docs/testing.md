@@ -27,9 +27,15 @@ Set `AGENTBENCH_TEST_DATABASE_URL` to an isolated test database. Setup truncates
 
 Vitest/React Testing Library covers API cookie/CSRF behavior and errors, unknown/zero/duration formatting, stale states, actionable empty states, textual status and stable chart colors. Strict TypeScript and the Vite production build run separately.
 
+## Frontend-serving regressions
+
+`internal/api/frontend_test.go` exercises observable HTTP behavior with realistic embedded assets: root and index HTML MIME, HEAD, JS/CSS/SVG/manifest/font MIME, robots/sitemap, nested SPA routes, missing assets, API 404/no-store, method rejection, security headers and immutable/no-cache rules. These tests fail on the original `application/octet-stream` root defect.
+
+`internal/api/live_test.go` holds an authenticated SSE connection through two heartbeats (over 40 seconds), covering the former global 30-second `WriteTimeout` defect.
+
 ## Browser end-to-end tests
 
-`web/e2e` runs a real Chromium workflow against `agentbench_e2e`: authentication, synthetic ingestion, overview, Session Explorer, subscription/pricing/quota creation, benchmark definition/run/outcome, JUnit import, CSV download, keyboard navigation, mobile overflow and scoped deletion. It uses one worker and never touches production or paid providers.
+`web/e2e` runs three real Chromium workflows against `agentbench_e2e`: root/landing/assets/authenticated dashboard; filters, themes, Session search/sort, Git, collectors, integrations, administration, locale/timezone, retention, logout and recovery; plus ingestion, Session Explorer, subscriptions, pricing, quotas, benchmarks, JUnit, CSV, keyboard/mobile and scoped deletion. It uses one worker and never touches production or paid providers. The Git workflow creates an isolated synthetic repository under `test-results/git-fixture`, so it is portable to GitHub-hosted runners. Expected 401 challenges, navigation aborts and CSP-blocked Cloudflare analytics are distinguished from application failures.
 
 ```bash
 export AGENTBENCH_E2E_DATABASE_URL='postgres://agentbench:TEST_PASSWORD@127.0.0.1:5432/agentbench_e2e?sslmode=disable'

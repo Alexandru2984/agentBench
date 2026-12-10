@@ -96,6 +96,8 @@ Readiness includes PostgreSQL and ingestion queue depth. Logs include request ID
 
 Production smoke tests should be lightweight: DNS/HTTPS, headers, frontend, login, unauthorized 401, one synthetic collector ingestion, matching dashboard values, SSE, CSV and deletion of the synthetic source. Do not consume paid provider requests for a smoke test.
 
+Always verify the root `/` in a real browser, not only `/login` or `/readyz`: require `text/html`, no download, successful JS/CSS assets and visible React content. Test direct nested navigation, refresh, missing assets and the authenticated dashboard. The Go server uses `WriteTimeout=0` for long-lived SSE and a 30-second context timeout for ordinary requests. Keep an SSE observation open beyond 30 seconds in deployment verification.
+
 ## Performance verification
 
 Measure on the actual host with `ps`, `systemd-cgtop`, PostgreSQL `pg_stat_activity`/`pg_database_size`, and bounded synthetic ingestion on a test database. Record environment, sample sizes and query latency. Do not run load tests against unrelated production services or claim estimated measurements as measured results.
