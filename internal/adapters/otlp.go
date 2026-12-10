@@ -150,6 +150,11 @@ func ParseOTLP(body []byte, now time.Time) (OTLPResult, error) {
 					}
 				}
 				if metric.Histogram != nil {
+					if metric.Histogram.AggregationTemporality != 1 {
+						result.Rejected += len(metric.Histogram.DataPoints)
+						result.Warnings = append(result.Warnings, "cumulative histograms are rejected; use delta temporality")
+						continue
+					}
 					for _, point := range metric.Histogram.DataPoints {
 						processHistogramPoint(&result, metric.Name, harness, point.Attributes, point.TimeUnixNano, point.Count, point.Sum, now)
 					}

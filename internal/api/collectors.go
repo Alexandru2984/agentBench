@@ -25,6 +25,24 @@ func (s *Server) createHost(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"id": id, "name": input.Name, "pseudonym": pseudonym})
 }
 
+func (s *Server) listHosts(c *gin.Context) {
+	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT id,name,pseudonym,created_at FROM hosts WHERE user_id=$1 ORDER BY name`, currentIdentity(c).User.ID)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load hosts")
+		return
+	}
+	defer rows.Close()
+	items := []gin.H{}
+	for rows.Next() {
+		var id, name, pseudonym string
+		var created time.Time
+		if rows.Scan(&id, &name, &pseudonym, &created) == nil {
+			items = append(items, gin.H{"id": id, "name": name, "pseudonym": pseudonym, "created_at": created})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
 func (s *Server) createCollector(c *gin.Context) {
 	var input struct {
 		HostID string `json:"host_id" binding:"required,uuid"`
@@ -88,7 +106,7 @@ func (s *Server) integrations(c *gin.Context) {
 		{"id": "opencode", "name": "OpenCode", "harness": "OpenCode", "status": "implemented", "mechanism": "Official stats --json and read-only local HTTP API", "historical": true, "live": "Passive snapshots; event streaming requires no agent reconfiguration", "configuration_required": false, "metrics": []string{"tokens", "cache", "reasoning", "models", "providers", "sessions", "tools", "harness_cost"}, "unavailable": []string{"request-level timing from aggregate stats", "provider quota unless explicitly exported"}},
 		{"id": "claude-code", "name": "Claude Code", "harness": "Claude Code", "status": "requires_user_configuration", "mechanism": "Official OpenTelemetry metrics/logs over OTLP HTTP JSON", "historical": false, "live": true, "configuration_required": true, "metrics": []string{"tokens", "cache", "sessions", "requests", "request timing", "tools", "errors"}, "unavailable": []string{"prompts and responses by design"}},
 		{"id": "gemini-cli", "name": "Gemini CLI", "harness": "Gemini CLI", "status": "requires_user_configuration", "mechanism": "Official OpenTelemetry over OTLP HTTP JSON", "historical": false, "live": true, "configuration_required": true, "metrics": []string{"tokens", "sessions", "requests", "tools", "errors"}, "unavailable": []string{"private account quota dashboards"}},
-		{"id": "codex-cli", "name": "Codex CLI", "harness": "Codex CLI", "status": "manual_import_only", "mechanism": "Explicit user-supplied structured usage export mapped to the canonical schema", "historical": true, "live": false, "configuration_required": true, "metrics": []string{"tokens", "sessions", "timing when present"}, "unavailable": []string{"automatic invocation", "private OpenAI endpoints", "subscription limits"}},
+		{"id": "codex-cli", "name": "Codex CLI", "harness": "Codex CLI", "status": "manual_import_only", "mechanism": "Official codex exec --json JSONL export, explicitly supplied by the user", "historical": true, "live": false, "configuration_required": true, "metrics": []string{"tokens", "sessions", "timing when present"}, "unavailable": []string{"automatic invocation", "private OpenAI endpoints", "subscription limits"}},
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "verified_at": "2026-12-09", "privacy": "All integrations use allowlisted metadata. Prompt, response, reasoning text, source, command arguments and credentials are never persisted."})
 }

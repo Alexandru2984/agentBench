@@ -59,6 +59,29 @@ func (s *Server) importFile(c *gin.Context) {
 				return
 			}
 		}
+	case "codex-jsonl":
+		observed := time.Now().UTC()
+		if value := c.PostForm("observed_at"); value != "" {
+			observed, err = time.Parse(time.RFC3339, value)
+			if err != nil {
+				respondError(c, http.StatusBadRequest, "validation_error", "Invalid observation timestamp")
+				return
+			}
+		}
+		events, err := adapters.ParseCodexJSONL(bytes.NewReader(body), observed)
+		if err != nil {
+			respondError(c, http.StatusBadRequest, "invalid_import", "Unsupported or unsafe Codex JSONL export")
+			return
+		}
+		accepted = len(events)
+		if !preview && len(events) > 0 {
+			result := s.persistEvents(c.Request.Context(), collectorIdentity, events)
+			if result.err != nil {
+				respondError(c, http.StatusInternalServerError, "import_failed", "Unable to persist Codex events")
+				return
+			}
+			accepted, duplicates = result.Accepted, result.Duplicates
+		}
 	case "events-json", "events-jsonl":
 		var events []telemetry.Event
 		if source == "events-json" {
@@ -121,7 +144,7 @@ func (s *Server) importFile(c *gin.Context) {
 			accepted, duplicates = result.Accepted, result.Duplicates
 		}
 	default:
-		respondError(c, http.StatusBadRequest, "unsupported_import", "Supported sources: opencode-stats, events-json, events-jsonl, usage-csv")
+		respondError(c, http.StatusBadRequest, "unsupported_import", "Supported sources: opencode-stats, codex-jsonl, events-json, events-jsonl, usage-csv")
 		return
 	}
 	status := "previewed"

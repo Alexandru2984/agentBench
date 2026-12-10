@@ -60,8 +60,9 @@ func (s *Server) importQualityReport(c *gin.Context) {
 	projectID := optionalUUID(c.PostForm("project_id"))
 	runID := optionalUUID(c.PostForm("benchmark_run_id"))
 	sessionID := optionalUUID(c.PostForm("session_id"))
-	result, err := s.store.Pool.Exec(c.Request.Context(), `INSERT INTO quality_reports(user_id,project_id,benchmark_run_id,session_id,report_type,observed_at,tests_total,tests_passed,tests_failed,tests_skipped,coverage_basis_points,findings,source,fingerprint) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 WHERE ($2 IS NULL OR EXISTS(SELECT 1 FROM projects WHERE id=$2 AND user_id=$1)) AND ($3 IS NULL OR EXISTS(SELECT 1 FROM benchmark_runs WHERE id=$3 AND user_id=$1)) AND ($4 IS NULL OR EXISTS(SELECT 1 FROM agent_sessions WHERE id=$4 AND user_id=$1)) ON CONFLICT DO NOTHING`, identity.User.ID, projectID, runID, sessionID, reportType, observed, total, passed, failed, skipped, coverage, findings, reportType+"_import", fingerprint[:])
+	result, err := s.store.Pool.Exec(c.Request.Context(), `INSERT INTO quality_reports(user_id,project_id,benchmark_run_id,session_id,report_type,observed_at,tests_total,tests_passed,tests_failed,tests_skipped,coverage_basis_points,findings,source,fingerprint) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 WHERE ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM projects WHERE id=$2 AND user_id=$1)) AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM benchmark_runs WHERE id=$3 AND user_id=$1)) AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM agent_sessions WHERE id=$4 AND user_id=$1)) ON CONFLICT DO NOTHING`, identity.User.ID, projectID, runID, sessionID, reportType, observed, total, passed, failed, skipped, coverage, findings, reportType+"_import", fingerprint[:])
 	if err != nil {
+		s.logger.Error("quality report insert failed", "error", err)
 		respondError(c, http.StatusInternalServerError, "import_failed", "Unable to save quality summary")
 		return
 	}

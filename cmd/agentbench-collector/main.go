@@ -30,12 +30,14 @@ type envelope struct {
 }
 
 type collector struct {
-	server    string
-	token     string
-	client    *http.Client
-	spool     *spool
-	logger    *slog.Logger
-	resources *resourceSampler
+	server       string
+	token        string
+	client       *http.Client
+	spool        *spool
+	logger       *slog.Logger
+	resources    *resourceSampler
+	retryAttempt int
+	nextRetry    time.Time
 }
 
 func main() {
@@ -164,17 +166,35 @@ func (c *collector) heartbeat(ctx context.Context, message string) {
 }
 
 func (c *collector) flush(ctx context.Context) {
+	if time.Now().Before(c.nextRetry) {
+		return
+	}
 	for c.spool.len() > 0 {
 		item := c.spool.first()
 		if err := c.send(ctx, item); err != nil {
-			c.logger.Debug("spool delivery deferred", "queued_events", c.spool.len(), "error", err)
+			if c.retryAttempt < 8 {
+				c.retryAttempt++
+			}
+			backoff := time.Duration(1<<c.retryAttempt) * time.Second
+			if backoff > 5*time.Minute {
+				backoff = 5 * time.Minute
+			}
+			c.nextRetry = time.Now().Add(backoff)
+			c.logger.Debug("spool delivery deferred", "queued_events", c.spool.len(), "retry_seconds", int(backoff.Seconds()), "error", err)
 			return
 		}
 		c.spool.removeFirst()
+		c.retryAttempt = 0
+		c.nextRetry = time.Time{}
 	}
 }
 
 func (c *collector) send(ctx context.Context, item envelope) error {
+	switch item.Path {
+	case "/api/v1/ingest/events", "/api/v1/ingest/opencode/stats", "/api/v1/ingest/opencode/sessions", "/api/v1/ingest/resources", "/api/v1/ingest/heartbeat":
+	default:
+		return fmt.Errorf("unsupported spool destination")
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+item.Path, bytes.NewReader(item.Body))
 	if err != nil {
 		return err

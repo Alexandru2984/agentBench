@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/big"
 	"net/url"
+	"os"
 	"os/exec"
 	"strconv"
 	"time"
@@ -23,6 +24,16 @@ type TokenUsage struct {
 		Read  int64 `json:"read"`
 		Write int64 `json:"write"`
 	} `json:"cache"`
+}
+
+func (usage TokenUsage) Valid() bool {
+	values := []int64{usage.Input, usage.Output, usage.Reasoning, usage.Cache.Read, usage.Cache.Write}
+	for _, value := range values {
+		if value < 0 || value > 1<<62 {
+			return false
+		}
+	}
+	return true
 }
 
 type ModelRef struct {
@@ -83,10 +94,19 @@ type CommandRunner interface {
 	Run(ctx context.Context, args ...string) ([]byte, error)
 }
 
-type ExecRunner struct{}
+type ExecRunner struct {
+	Binary string
+}
 
-func (ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
-	command := exec.CommandContext(ctx, "opencode", args...)
+func (runner ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
+	binary := runner.Binary
+	if binary == "" {
+		binary = os.Getenv("AGENTBENCH_OPENCODE_BINARY")
+	}
+	if binary == "" {
+		binary = "opencode"
+	}
+	command := exec.CommandContext(ctx, binary, args...)
 	command.Stderr = io.Discard // stderr may contain paths or operational details; do not log it.
 	var stdout bytes.Buffer
 	command.Stdout = &boundedWriter{buffer: &stdout, remaining: maxOpenCodeOutput}
@@ -119,8 +139,13 @@ func ParseOpenCodeStats(reader io.Reader) (OpenCodeStats, error) {
 	if stats.Range.From <= 0 || stats.Range.To < stats.Range.From || stats.Sessions < 0 || stats.Prompts < 0 || stats.Steps < 0 {
 		return stats, fmt.Errorf("invalid OpenCode stats ranges or counters")
 	}
-	if len(stats.Models) > 1000 {
-		return stats, fmt.Errorf("too many model rows")
+	if len(stats.Models) > 1000 || !stats.Tokens.Valid() {
+		return stats, fmt.Errorf("too many model rows or invalid token counters")
+	}
+	for _, model := range stats.Models {
+		if model.Steps < 0 || !model.Tokens.Valid() {
+			return stats, fmt.Errorf("invalid model counters")
+		}
 	}
 	return stats, nil
 }
@@ -134,6 +159,11 @@ func ParseOpenCodeSessions(reader io.Reader) (OpenCodeSessionPage, error) {
 	}
 	if len(page.Data) > 100 {
 		return page, fmt.Errorf("OpenCode session page exceeds expected bound")
+	}
+	for _, session := range page.Data {
+		if !session.Tokens.Valid() {
+			return page, fmt.Errorf("invalid session token counters")
+		}
 	}
 	return page, nil
 }

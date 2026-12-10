@@ -67,5 +67,8 @@ func multiplyDivide(value, rate, divisor int64) (int64, error) {
 	if rate != 0 && whole > math.MaxInt64/rate {
 		return 0, errors.New("cost overflow")
 	}
+	if remainder != 0 && rate > math.MaxInt64/remainder {
+		return 0, errors.New("cost overflow")
+	}
 	return whole*rate + remainder*rate/divisor, nil
 }

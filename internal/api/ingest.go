@@ -53,7 +53,7 @@ func (s *Server) startWorkers() context.CancelFunc {
 		}()
 	}
 	go func() {
-		ticker := time.NewTicker(time.Hour)
+		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
 			select {
@@ -61,6 +61,7 @@ func (s *Server) startWorkers() context.CancelFunc {
 				return
 			case <-ticker.C:
 				_ = s.auth.CleanExpired(ctx)
+				s.runAlerts(ctx)
 			}
 		}
 	}()
@@ -235,7 +236,11 @@ func (s *Server) persistOpenCodeStats(ctx context.Context, identity auth.Identit
 	}
 	// Model rows hold usage. The overall row holds non-additive session/prompt metadata.
 	overallOnly := len(stats.Models) == 0
-	if err := upsertDaily(ctx, tx, identity, day, "", "", stats.Sessions, stats.Prompts, choose(overallOnly, stats.Steps), tokenPointers(stats.Tokens, overallOnly), costIf(overallOnly, cost), stats.Tools.Totals.Calls, stats.Tools.Totals.Failed); err != nil {
+	var overallSteps *int64
+	if overallOnly {
+		overallSteps = &stats.Steps
+	}
+	if err := upsertDaily(ctx, tx, identity, day, "", "", &stats.Sessions, &stats.Prompts, overallSteps, tokenPointers(stats.Tokens, overallOnly), costIf(overallOnly, cost), &stats.Tools.Totals.Calls, &stats.Tools.Totals.Failed); err != nil {
 		return err
 	}
 	for _, model := range stats.Models {
@@ -246,7 +251,7 @@ func (s *Server) persistOpenCodeStats(ctx context.Context, identity auth.Identit
 		if model.Model.ID == "" || model.Model.ProviderID == "" || len(model.Model.ID) > 256 || len(model.Model.ProviderID) > 256 {
 			return errors.New("invalid model identifier")
 		}
-		if err := upsertDaily(ctx, tx, identity, day, model.Model.ProviderID, model.Model.ID, 0, 0, model.Steps, tokenPointers(model.Tokens, true), cost, 0, 0); err != nil {
+		if err := upsertDaily(ctx, tx, identity, day, model.Model.ProviderID, model.Model.ID, nil, nil, &model.Steps, tokenPointers(model.Tokens, true), cost, nil, nil); err != nil {
 			return err
 		}
 	}
@@ -260,13 +265,6 @@ func tokenPointers(tokens adapters.TokenUsage, include bool) [5]*int64 {
 	return [5]*int64{&tokens.Input, &tokens.Output, &tokens.Cache.Read, &tokens.Cache.Write, &tokens.Reasoning}
 }
 
-func choose(include bool, value int64) int64 {
-	if include {
-		return value
-	}
-	return 0
-}
-
 func costIf(include bool, value *int64) *int64 {
 	if include {
 		return value
@@ -274,19 +272,9 @@ func costIf(include bool, value *int64) *int64 {
 	return nil
 }
 
-func upsertDaily(ctx context.Context, tx pgx.Tx, identity auth.Identity, day, provider, model string, sessions, prompts, steps int64, tokens [5]*int64, cost *int64, toolCalls, toolFailures int64) error {
-	var sessionCount, promptCount, stepCount *int64
-	if sessions > 0 {
-		sessionCount = &sessions
-	}
-	if prompts > 0 {
-		promptCount = &prompts
-	}
-	if steps > 0 {
-		stepCount = &steps
-	}
+func upsertDaily(ctx context.Context, tx pgx.Tx, identity auth.Identity, day, provider, model string, sessions, prompts, steps *int64, tokens [5]*int64, cost *int64, toolCalls, toolFailures *int64) error {
 	_, err := tx.Exec(ctx, `INSERT INTO daily_usage(user_id,day,host_id,harness,provider,model,source,sessions,prompts,steps,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,tool_calls,tool_failures,harness_cost_micros) VALUES($1,$2,$3,'opencode',$4,$5,'opencode-stats',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-		ON CONFLICT(user_id,day,source,harness,provider,model,host_id,project_id) DO UPDATE SET sessions=EXCLUDED.sessions,prompts=EXCLUDED.prompts,steps=EXCLUDED.steps,input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,tool_calls=EXCLUDED.tool_calls,tool_failures=EXCLUDED.tool_failures,harness_cost_micros=EXCLUDED.harness_cost_micros,updated_at=now()`, identity.User.ID, day, identity.HostID, provider, model, sessionCount, promptCount, stepCount, tokens[0], tokens[1], tokens[2], tokens[3], tokens[4], toolCalls, toolFailures, cost)
+		ON CONFLICT(user_id,day,source,harness,provider,model,host_id,project_id) DO UPDATE SET sessions=EXCLUDED.sessions,prompts=EXCLUDED.prompts,steps=EXCLUDED.steps,input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,tool_calls=EXCLUDED.tool_calls,tool_failures=EXCLUDED.tool_failures,harness_cost_micros=EXCLUDED.harness_cost_micros,updated_at=now()`, identity.User.ID, day, identity.HostID, provider, model, sessions, prompts, steps, tokens[0], tokens[1], tokens[2], tokens[3], tokens[4], toolCalls, toolFailures, cost)
 	return err
 }
 

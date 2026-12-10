@@ -11,6 +11,7 @@ import (
 
 	"github.com/Alexandru2984/agentbench/internal/auth"
 	"github.com/Alexandru2984/agentbench/internal/config"
+	"github.com/Alexandru2984/agentbench/internal/notify"
 	"github.com/Alexandru2984/agentbench/internal/store"
 	"github.com/gin-gonic/gin"
 )
@@ -24,6 +25,7 @@ type Server struct {
 	limiter  *rateLimiter
 	ingest   chan ingestJob
 	sse      *liveBroker
+	notifier *notify.Service
 	shutdown context.CancelFunc
 	handler  http.Handler
 }
@@ -31,7 +33,7 @@ type Server struct {
 func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets fs.FS) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker()}
+	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom)}
 	router.Use(s.requestMiddleware())
 	router.SetTrustedProxies(cfg.TrustedProxies)
 	router.GET("/healthz", s.health)
@@ -87,6 +89,7 @@ func (s *Server) routes(router *gin.Engine) {
 	private.GET("/collectors", s.listCollectors)
 	private.POST("/collectors", s.createCollector)
 	private.DELETE("/collectors/:id", s.revokeCollector)
+	private.GET("/hosts", s.listHosts)
 	private.POST("/hosts", s.createHost)
 	private.GET("/projects", s.listProjects)
 	private.POST("/projects", s.createProject)
