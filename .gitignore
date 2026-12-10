@@ -22,6 +22,7 @@ coverage/
 coverage.out
 playwright-report/
 test-results/
+*.tsbuildinfo
 
 # Logs and temporary files
 *.log

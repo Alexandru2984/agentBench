@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart } from 'echarts/charts'
+import { AriaComponent, DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart3, Table2 } from 'lucide-react'
+
+echarts.use([BarChart, LineChart, AriaComponent, DataZoomComponent, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 import { Button, DataTable } from './ui'
 
 const palette = ['#44d7b6', '#73a6ff', '#ffb86b', '#c792ea', '#ff7b8b', '#65c7f7', '#a3d635', '#f7d070']
@@ -21,7 +26,7 @@ export function AnalyticsChart({ title, labels, series, height = 300, valueForma
     chart.current.setOption({
       animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       aria: { enabled: true, decal: { show: true }, description: title },
-      color: series.map((item, index) => item.color ?? colorFor(item.name + index)),
+      color: series.map((item) => item.color ?? colorFor(item.name)),
       grid: { top: 40, left: 58, right: 20, bottom: labels.length > 20 ? 64 : 36 },
       legend: { top: 0, textStyle: { color: text, fontSize: 11 }, icon: 'roundRect', itemWidth: 10, itemHeight: 4 },
       tooltip: { trigger: 'axis', confine: true, backgroundColor: dark ? '#151e29' : '#ffffff', borderColor: line, textStyle: { color: dark ? '#e8edf3' : '#15202b', fontSize: 12 }, valueFormatter: (value: number | string) => typeof value === 'number' ? valueFormatter(value) : '—' },

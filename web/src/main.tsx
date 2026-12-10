@@ -27,7 +27,7 @@ function Application() {
     const unauthorized = () => { setCSRFToken(''); setUser(null) }
     window.addEventListener('agentbench:unauthorized', unauthorized)
     void (async () => {
-      try { await api<{ user: User }>('/auth/session'); const session = await api<{ user: User }>('/auth/session'); const csrf = await api<{ csrf_token: string }>('/auth/csrf', { method: 'POST' }); setCSRFToken(csrf.csrf_token); setUser(session.user) } catch { setUser(null) } finally { setInitializing(false) }
+      try { const session = await api<{ user: User }>('/auth/session'); const csrf = await api<{ csrf_token: string }>('/auth/csrf', { method: 'POST' }); setCSRFToken(csrf.csrf_token); setUser(session.user) } catch { setUser(null) } finally { setInitializing(false) }
     })()
     return () => window.removeEventListener('agentbench:unauthorized', unauthorized)
   }, [])
