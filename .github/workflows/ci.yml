@@ -26,7 +26,7 @@ jobs:
     env:
       AGENTBENCH_TEST_DATABASE_URL: postgres://agentbench:synthetic-ci-password@127.0.0.1:5432/agentbench_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -47,7 +47,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -74,7 +74,7 @@ jobs:
     env:
       AGENTBENCH_E2E_DATABASE_URL: postgres://agentbench:synthetic-e2e-password@127.0.0.1:5432/agentbench_e2e?sslmode=disable
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -97,7 +97,7 @@ jobs:
   collector-builds:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
