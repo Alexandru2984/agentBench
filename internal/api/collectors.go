@@ -108,5 +108,5 @@ func (s *Server) integrations(c *gin.Context) {
 		{"id": "gemini-cli", "name": "Gemini CLI", "harness": "Gemini CLI", "status": "requires_user_configuration", "mechanism": "Official OpenTelemetry over OTLP HTTP JSON", "historical": false, "live": true, "configuration_required": true, "metrics": []string{"tokens", "sessions", "requests", "tools", "errors"}, "unavailable": []string{"private account quota dashboards"}},
 		{"id": "codex-cli", "name": "Codex CLI", "harness": "Codex CLI", "status": "manual_import_only", "mechanism": "Official codex exec --json JSONL export, explicitly supplied by the user", "historical": true, "live": false, "configuration_required": true, "metrics": []string{"tokens", "sessions", "timing when present"}, "unavailable": []string{"automatic invocation", "private OpenAI endpoints", "subscription limits"}},
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "verified_at": "2026-12-09", "privacy": "All integrations use allowlisted metadata. Prompt, response, reasoning text, source, command arguments and credentials are never persisted."})
+	c.JSON(http.StatusOK, gin.H{"items": items, "verified_at": "2026-12-10", "opencode_go_quota_configured": s.cfg.OpenCodeGoAPIKey != "", "privacy": "All integrations use allowlisted metadata. Prompt, response, reasoning text, source, command arguments and credentials are never persisted."})
 }

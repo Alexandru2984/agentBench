@@ -24,6 +24,7 @@ type Config struct {
 	RetentionAggregateDays int
 	ResendAPIKey           string
 	EmailFrom              string
+	OpenCodeGoAPIKey       string
 	MaxDBConnections       int32
 	RequestTimeout         time.Duration
 }
@@ -43,6 +44,7 @@ func Load() (Config, error) {
 		RetentionAggregateDays: intEnv("AGENTBENCH_RETENTION_AGGREGATE_DAYS", 400),
 		ResendAPIKey:           os.Getenv("AGENTBENCH_RESEND_API_KEY"),
 		EmailFrom:              os.Getenv("AGENTBENCH_EMAIL_FROM"),
+		OpenCodeGoAPIKey:       os.Getenv("AGENTBENCH_OPENCODE_GO_API_KEY"),
 		MaxDBConnections:       32,
 		RequestTimeout:         10 * time.Second,
 	}

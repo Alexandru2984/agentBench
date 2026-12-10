@@ -18,11 +18,13 @@ import (
 )
 
 type resourceSampler struct {
-	lastTime      time.Time
-	lastCPU       uint64
-	lastTotal     uint64
-	lastAgentTime time.Time
-	lastAgentCPU  uint64
+	lastTime        time.Time
+	lastCPU         uint64
+	lastTotal       uint64
+	lastAgentTime   time.Time
+	lastAgentCPU    uint64
+	agentPID        int
+	agentStartTicks uint64
 }
 
 func newResourceSampler() *resourceSampler { return &resourceSampler{} }
@@ -59,6 +61,9 @@ func (s *resourceSampler) Sample(ctx context.Context) (resourceSample, error) {
 		available := int64(stat.Bavail) * int64(stat.Bsize)
 		sample.DiskAvailableBytes = &available
 	}
+	if readBytes, writeBytes, err := hostBlockIO(); err == nil {
+		sample.HostIOReadBytes, sample.HostIOWriteBytes = &readBytes, &writeBytes
+	}
 	entries, err := os.ReadDir("/proc")
 	if err == nil {
 		count := 0
@@ -70,9 +75,14 @@ func (s *resourceSampler) Sample(ctx context.Context) (resourceSample, error) {
 		sample.ProcessCount = &count
 	}
 	if pid, err := openCodePID(ctx); err == nil {
-		agentCPU, rss, err := processStats(pid)
+		agentCPU, rss, startTicks, err := processStats(pid)
 		if err == nil {
 			sample.AgentRSSBytes = &rss
+			if s.agentPID != pid || s.agentStartTicks != startTicks {
+				s.lastAgentCPU = 0
+				s.lastAgentTime = time.Time{}
+				s.agentPID, s.agentStartTicks = pid, startTicks
+			}
 			if !s.lastAgentTime.IsZero() {
 				elapsed := now.Sub(s.lastAgentTime).Seconds()
 				if elapsed > 0 && agentCPU >= s.lastAgentCPU {
@@ -82,6 +92,10 @@ func (s *resourceSampler) Sample(ctx context.Context) (resourceSample, error) {
 			}
 			s.lastAgentCPU, s.lastAgentTime = agentCPU, now
 			sample.Attribution = "harness"
+			if readBytes, writeBytes, readOps, writeOps, err := processIO(pid); err == nil {
+				sample.AgentIOReadBytes, sample.AgentIOWriteBytes = &readBytes, &writeBytes
+				sample.AgentIOReadOps, sample.AgentIOWriteOps = &readOps, &writeOps
+			}
 		}
 	}
 	return sample, nil
@@ -156,7 +170,11 @@ func loadAverage() (float64, error) {
 }
 
 func openCodePID(ctx context.Context) (int, error) {
-	command := exec.CommandContext(ctx, "opencode", "api", "get", "/api/info")
+	binary := os.Getenv("AGENTBENCH_OPENCODE_BINARY")
+	if binary == "" {
+		binary = "opencode"
+	}
+	command := exec.CommandContext(ctx, binary, "api", "get", "/api/info")
 	output, err := command.Output()
 	if err != nil {
 		return 0, err
@@ -170,7 +188,7 @@ func openCodePID(ctx context.Context) (int, error) {
 	return info.PID, nil
 }
 
-func processStats(pid int) (cpuTicks uint64, rssBytes int64, err error) {
+func processStats(pid int) (cpuTicks uint64, rssBytes int64, startTicks uint64, err error) {
 	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
 		return
@@ -178,17 +196,81 @@ func processStats(pid int) (cpuTicks uint64, rssBytes int64, err error) {
 	// The executable name is parenthesized and may contain spaces; fields after it are stable.
 	close := bytes.LastIndexByte(stat, ')')
 	if close < 0 {
-		return 0, 0, errors.New("invalid proc stat")
+		return 0, 0, 0, errors.New("invalid proc stat")
 	}
 	fields := strings.Fields(string(stat[close+1:]))
 	if len(fields) < 22 {
-		return 0, 0, errors.New("invalid proc stat fields")
+		return 0, 0, 0, errors.New("invalid proc stat fields")
 	}
 	user, _ := strconv.ParseUint(fields[11], 10, 64)
 	system, _ := strconv.ParseUint(fields[12], 10, 64)
 	cpuTicks = user + system
 	rssPages, _ := strconv.ParseInt(fields[21], 10, 64)
-	return cpuTicks, rssPages * int64(os.Getpagesize()), nil
+	startTicks, _ = strconv.ParseUint(fields[19], 10, 64)
+	return cpuTicks, rssPages * int64(os.Getpagesize()), startTicks, nil
+}
+
+func processIO(pid int) (readBytes, writeBytes, readOps, writeOps int64, err error) {
+	body, err := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid))
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		value, parseErr := strconv.ParseInt(fields[1], 10, 64)
+		if parseErr != nil || value < 0 {
+			return 0, 0, 0, 0, errors.New("invalid process IO counter")
+		}
+		switch fields[0] {
+		case "read_bytes:":
+			readBytes = value
+		case "write_bytes:":
+			writeBytes = value
+		case "syscr:":
+			readOps = value
+		case "syscw:":
+			writeOps = value
+		}
+	}
+	return
+}
+
+func hostBlockIO() (readBytes, writeBytes int64, err error) {
+	body, err := os.ReadFile("/proc/diskstats")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 10 || !baseBlockDevice(fields[2]) {
+			continue
+		}
+		sectorsRead, err1 := strconv.ParseInt(fields[5], 10, 64)
+		sectorsWritten, err2 := strconv.ParseInt(fields[9], 10, 64)
+		if err1 != nil || err2 != nil || sectorsRead < 0 || sectorsWritten < 0 {
+			return 0, 0, errors.New("invalid diskstats counters")
+		}
+		readBytes += sectorsRead * 512
+		writeBytes += sectorsWritten * 512
+	}
+	return
+}
+
+func baseBlockDevice(name string) bool {
+	if strings.HasPrefix(name, "loop") || strings.HasPrefix(name, "ram") || strings.HasPrefix(name, "zram") || strings.HasPrefix(name, "dm-") || strings.HasPrefix(name, "md") {
+		return false
+	}
+	if strings.HasPrefix(name, "nvme") {
+		return !strings.Contains(name, "p")
+	}
+	if strings.HasPrefix(name, "sd") || strings.HasPrefix(name, "vd") || strings.HasPrefix(name, "xvd") {
+		last := name[len(name)-1]
+		return last < '0' || last > '9'
+	}
+	return false
 }
 
 func isNumber(value string) bool {

@@ -12,5 +12,11 @@ type resourceSample struct {
 	ProcessCount       *int      `json:"process_count"`
 	AgentCPUPercent    *float64  `json:"agent_cpu_percent"`
 	AgentRSSBytes      *int64    `json:"agent_rss_bytes"`
+	AgentIOReadBytes   *int64    `json:"agent_io_read_bytes"`
+	AgentIOWriteBytes  *int64    `json:"agent_io_write_bytes"`
+	AgentIOReadOps     *int64    `json:"agent_io_read_ops"`
+	AgentIOWriteOps    *int64    `json:"agent_io_write_ops"`
+	HostIOReadBytes    *int64    `json:"host_io_read_bytes"`
+	HostIOWriteBytes   *int64    `json:"host_io_write_bytes"`
 	Attribution        string    `json:"attribution"`
 }
