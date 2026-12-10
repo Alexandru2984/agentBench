@@ -40,15 +40,15 @@ func (s *Server) markNotificationRead(c *gin.Context) {
 func (s *Server) getSettings(c *gin.Context) {
 	identity := currentIdentity(c)
 	var resourceDays, eventDays, aggregateDays int
-	var anonymize bool
+	var anonymize, emailEnabled bool
 	err := s.store.Pool.QueryRow(c.Request.Context(), `INSERT INTO settings(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING RETURNING retention_resource_days`, identity.User.ID).Scan(&resourceDays)
 	// Query separately because INSERT ON CONFLICT DO NOTHING returns no row for existing settings.
-	err = s.store.Pool.QueryRow(c.Request.Context(), `SELECT retention_resource_days,retention_event_days,retention_aggregate_days,anonymize_projects FROM settings WHERE user_id=$1`, identity.User.ID).Scan(&resourceDays, &eventDays, &aggregateDays, &anonymize)
+	err = s.store.Pool.QueryRow(c.Request.Context(), `SELECT retention_resource_days,retention_event_days,retention_aggregate_days,anonymize_projects,email_enabled FROM settings WHERE user_id=$1`, identity.User.ID).Scan(&resourceDays, &eventDays, &aggregateDays, &anonymize, &emailEnabled)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load settings")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"retention_resource_days": resourceDays, "retention_event_days": eventDays, "retention_aggregate_days": aggregateDays, "anonymize_projects": anonymize, "locale": identity.User.Locale, "timezone": identity.User.Timezone, "email_configured": s.cfg.ResendAPIKey != "", "registration_enabled": false})
+	c.JSON(http.StatusOK, gin.H{"retention_resource_days": resourceDays, "retention_event_days": eventDays, "retention_aggregate_days": aggregateDays, "anonymize_projects": anonymize, "email_enabled": emailEnabled, "locale": identity.User.Locale, "timezone": identity.User.Timezone, "email_configured": s.cfg.ResendAPIKey != "", "registration_enabled": false})
 }
 
 func (s *Server) updateSettings(c *gin.Context) {
@@ -57,6 +57,7 @@ func (s *Server) updateSettings(c *gin.Context) {
 		RetentionEventDays     int    `json:"retention_event_days" binding:"required,gte=1,lte=3650"`
 		RetentionAggregateDays int    `json:"retention_aggregate_days" binding:"required,gte=30,lte=3650"`
 		AnonymizeProjects      bool   `json:"anonymize_projects"`
+		EmailEnabled           bool   `json:"email_enabled"`
 		Locale                 string `json:"locale" binding:"required,oneof=en ro"`
 		Timezone               string `json:"timezone" binding:"required,oneof=UTC Europe/Bucharest"`
 	}
@@ -71,7 +72,7 @@ func (s *Server) updateSettings(c *gin.Context) {
 		return
 	}
 	defer func() { _ = tx.Rollback(c.Request.Context()) }()
-	if _, err := tx.Exec(c.Request.Context(), `INSERT INTO settings(user_id,retention_resource_days,retention_event_days,retention_aggregate_days,anonymize_projects) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id) DO UPDATE SET retention_resource_days=EXCLUDED.retention_resource_days,retention_event_days=EXCLUDED.retention_event_days,retention_aggregate_days=EXCLUDED.retention_aggregate_days,anonymize_projects=EXCLUDED.anonymize_projects,updated_at=now()`, identity.User.ID, input.RetentionResourceDays, input.RetentionEventDays, input.RetentionAggregateDays, input.AnonymizeProjects); err != nil {
+	if _, err := tx.Exec(c.Request.Context(), `INSERT INTO settings(user_id,retention_resource_days,retention_event_days,retention_aggregate_days,anonymize_projects,email_enabled) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id) DO UPDATE SET retention_resource_days=EXCLUDED.retention_resource_days,retention_event_days=EXCLUDED.retention_event_days,retention_aggregate_days=EXCLUDED.retention_aggregate_days,anonymize_projects=EXCLUDED.anonymize_projects,email_enabled=EXCLUDED.email_enabled,updated_at=now()`, identity.User.ID, input.RetentionResourceDays, input.RetentionEventDays, input.RetentionAggregateDays, input.AnonymizeProjects, input.EmailEnabled); err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to update settings")
 		return
 	}
