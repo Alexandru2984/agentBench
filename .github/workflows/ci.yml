@@ -1,0 +1,112 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: agentbench
+          POSTGRES_PASSWORD: synthetic-ci-password
+          POSTGRES_DB: agentbench_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U agentbench"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      AGENTBENCH_TEST_DATABASE_URL: postgres://agentbench:synthetic-ci-password@127.0.0.1:5432/agentbench_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go vet ./...
+      - run: go test -p=2 -race ./...
+      - run: go build -trimpath ./cmd/agentbench ./cmd/agentbench-collector
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: agentbench
+          POSTGRES_PASSWORD: synthetic-e2e-password
+          POSTGRES_DB: agentbench_e2e
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U agentbench"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      AGENTBENCH_E2E_DATABASE_URL: postgres://agentbench:synthetic-e2e-password@127.0.0.1:5432/agentbench_e2e?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci --no-audit --no-fund && npm run build
+      - run: go build -trimpath -o bin/agentbench ./cmd/agentbench
+      - run: cd web && npx playwright install --with-deps chromium
+      - run: cd web && npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: web/test-results/
+          retention-days: 7
+  collector-builds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: |
+          mkdir -p dist
+          for target in 'linux amd64' 'linux arm64' 'windows amd64' 'darwin amd64' 'darwin arm64'; do
+            set -- $target
+            suffix=''
+            if [ "$1" = windows ]; then suffix='.exe'; fi
+            CGO_ENABLED=0 GOOS="$1" GOARCH="$2" go build -trimpath -ldflags='-s -w' -o "dist/agentbench-collector-$1-$2$suffix" ./cmd/agentbench-collector
+          done
+          sha256sum dist/* > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentbench-collector-cross-builds
+          path: dist/
+          retention-days: 7

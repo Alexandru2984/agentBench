@@ -1,0 +1,101 @@
+# Deployment and operations
+
+## Production topology
+
+- Public URL: `https://usage.micutu.com`.
+- Go service: `agentbench.service`, user `micu`, loopback `127.0.0.1:18120`.
+- Optional local collector: `agentbench-collector.service`, same unprivileged user.
+- PostgreSQL: dedicated `agentbench` role/database; role connection limit 16 and query/transaction timeouts.
+- NGINX: dedicated `usage.micutu.com` virtual host and Let's Encrypt origin certificate.
+- Cloudflare: existing tunnel catch-all and existing DNS; no AgentBench-specific tunnel ingress modification is required.
+
+## Build
+
+```bash
+cd /home/micu/agentbench/web
+npm ci --no-audit --no-fund
+npm run build
+cd ..
+go build -trimpath -ldflags='-s -w' -o bin/agentbench ./cmd/agentbench
+go build -trimpath -ldflags='-s -w' -o bin/agentbench-collector ./cmd/agentbench-collector
+```
+
+Production `.env` must set `AGENTBENCH_ENV=production`, `AGENTBENCH_COOKIE_SECURE=true`, the dedicated database URL and public URL. Keep mode `0600`. Do not place secrets in systemd unit files, Git, NGINX or shell arguments.
+
+## Service installation
+
+```bash
+sudo cp deploy/agentbench.service /etc/systemd/system/
+sudo cp deploy/agentbench-collector.service /etc/systemd/system/  # optional
+sudo systemctl daemon-reload
+sudo systemctl enable --now agentbench
+```
+
+The service has automatic restart, boot startup, graceful SIGTERM shutdown, 512 MiB memory/100% CPU limits and filesystem/capability restrictions. Collector spool and backups should be under project-owned `data/`/`backups/` with owner-only permissions.
+
+Useful checks:
+
+```bash
+systemctl status agentbench --no-pager
+journalctl -u agentbench -n 100 --no-pager
+curl -fsS http://127.0.0.1:18120/readyz
+```
+
+For a binary upgrade, build and test first, then `sudo systemctl restart agentbench`. Restart only AgentBench, never shared PostgreSQL/NGINX/cloudflared for an application upgrade.
+
+## NGINX and certificate
+
+The repository contains `deploy/nginx/usage.micutu.com`. Install only this file and symlink, validate the complete configuration before reload:
+
+```bash
+sudo cp deploy/nginx/usage.micutu.com /etc/nginx/sites-available/
+sudo ln -s /etc/nginx/sites-available/usage.micutu.com /etc/nginx/sites-enabled/
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+If the origin certificate is absent, issue it through the existing Certbot/NGINX mechanism after port 80 routes correctly. Certbot may alter only the AgentBench virtual host. Keep a copy of that exact file for rollback. Do not modify other virtual hosts or tunnel ingress.
+
+NGINX disables SSE buffering, limits bodies to 4 MiB, sets private API no-store and normalizes proxy headers. Backend proxy trust remains loopback-only.
+
+## Database migrations
+
+Migrations are embedded and applied transactionally at startup. Back up before upgrades. Current migrations are additive; rollback of application code does not drop new tables/columns. Never reset production to run tests. Tests use `agentbench_test` and an explicit environment variable.
+
+## Backup
+
+`deploy/backup.sh` uses `pg_dump --format=custom --no-owner --no-acl` and retains 14 daily backups by filename age. Supply database credentials through the protected environment and a project-owned backup directory. It touches only the AgentBench database.
+
+Restore to an **isolated** database first:
+
+```bash
+createdb -O agentbench agentbench_restore_test
+pg_restore --dbname=agentbench_restore_test --no-owner --no-acl backup.dump
+```
+
+Do not perform destructive production restore drills. Configuration backups should include `.env` only in an encrypted owner-only location, never Git. Deleted telemetry can persist in backups until their retention expires.
+
+## Rollback
+
+1. Stop only `agentbench` if the new version is unhealthy.
+2. Restore the previous known-good binary (and frontend assets are embedded in that binary).
+3. Start and check `/readyz`, logs, login and dashboard.
+4. For NGINX rollback, restore only `usage.micutu.com`, run `nginx -t`, then reload.
+5. Additive migrations normally remain; do not drop them automatically. If a future destructive migration is introduced, use the pre-upgrade database backup after an isolated restore validation.
+
+## Credential rotation
+
+- **User password:** Settings → Security; all sessions are revoked.
+- **Collector:** revoke in Collectors, enroll a replacement, update the collector environment, restart only that collector.
+- **Database:** create/rotate the dedicated role password through the PostgreSQL administrator, update protected `.env`, restart AgentBench. Never reuse another application's role.
+- **Resend:** replace only the dedicated AgentBench credential after configuring the replacement; no email is sent while absent.
+
+## Health and operations
+
+Readiness includes PostgreSQL and ingestion queue depth. Logs include request ID, route, status, duration and event categories, never raw telemetry. Alerts cover offline collectors and upcoming renewals with cooldowns. Retention aggregates eligible events then deletes in bounded batches.
+
+Production smoke tests should be lightweight: DNS/HTTPS, headers, frontend, login, unauthorized 401, one synthetic collector ingestion, matching dashboard values, SSE, CSV and deletion of the synthetic source. Do not consume paid provider requests for a smoke test.
+
+## Performance verification
+
+Measure on the actual host with `ps`, `systemd-cgtop`, PostgreSQL `pg_stat_activity`/`pg_database_size`, and bounded synthetic ingestion on a test database. Record environment, sample sizes and query latency. Do not run load tests against unrelated production services or claim estimated measurements as measured results.

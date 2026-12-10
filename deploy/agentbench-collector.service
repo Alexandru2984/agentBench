@@ -1,0 +1,55 @@
+[Unit]
+Description=AgentBench local telemetry collector
+After=network-online.target agentbench.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=micu
+Group=micu
+WorkingDirectory=/home/micu/agentbench
+EnvironmentFile=/home/micu/agentbench/.env.collector
+Environment=AGENTBENCH_SPOOL=/home/micu/agentbench/data/collector.spool
+Environment=AGENTBENCH_OPENCODE_INTERVAL=60
+Environment=AGENTBENCH_RESOURCE_INTERVAL=30
+ExecStart=/home/micu/agentbench/bin/agentbench-collector
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+KillSignal=SIGTERM
+UMask=0077
+LimitNOFILE=1024
+LimitCORE=0
+MemoryMax=128M
+CPUQuota=25%
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=true
+LockPersonality=true
+RestrictNamespaces=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RemoveIPC=true
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=true
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/run/dbus/system_bus_socket
+ReadWritePaths=/home/micu/agentbench/data
+ReadWritePaths=/home/micu/.local/share/opencode/log
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=500
+
+[Install]
+WantedBy=multi-user.target
