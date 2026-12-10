@@ -90,10 +90,10 @@ Status legend: `[ ]` pending, `[~]` in progress, `[x]` implemented and checked, 
 - [x] AgentBench-only NGINX virtual host and origin TLS.
 - [x] Verify HTTPS, authentication, security headers, ingestion and private caching.
 - [x] Remove synthetic smoke data; no unrelated service was modified or restarted by AgentBench operations.
-- [~] Final implementation report, final commit/push and CI result confirmation.
+- [x] Final implementation report, final commit/push and CI result confirmation.
 
 ## Current resume point
 
-Production is operational at `https://usage.micutu.com`. Backend and collector are active, real OpenCode telemetry is collected, and the synthetic production smoke source has been deleted. Final documentation/report and CI verification remain.
+Production is operational at `https://usage.micutu.com`. Backend and collector are active, real OpenCode telemetry is collected, and the synthetic production smoke source has been deleted. GitHub Actions run `48453455602` is green and `docs/implementation-report.md` contains the final evidence and limitations.
 
 No global OpenCode configuration was changed. NGINX was reloaded only after successful validation. Cloudflare tunnel configuration was not changed. DocForge and unrelated services were not modified, restarted or interrupted by AgentBench operations.
