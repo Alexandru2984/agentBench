@@ -228,6 +228,22 @@ func TestEndToEndIngestionPrivacyAndOwnership(t *testing.T) {
 	if err := server.store.Pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM usage_events WHERE usage_events::text LIKE '%SYNTHETIC_PRIVATE%')`).Scan(&leaked); err != nil || leaked {
 		t.Fatalf("sensitive fixture persisted: %v %v", leaked, err)
 	}
+	_, resetToken, err := server.auth.CreatePasswordReset(context.Background(), "owner@example.test")
+	if err != nil || resetToken == "" {
+		t.Fatalf("create password reset: %v", err)
+	}
+	if err := server.auth.ResetPassword(context.Background(), resetToken, "new-synthetic-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := server.auth.Login(context.Background(), "owner@example.test", "synthetic-password-123"); err == nil {
+		t.Fatal("old password still works after reset")
+	}
+	if _, _, err := server.auth.Login(context.Background(), "owner@example.test", "new-synthetic-password-123"); err != nil {
+		t.Fatalf("new password rejected: %v", err)
+	}
+	if err := server.auth.ResetPassword(context.Background(), resetToken, "another-password-123"); err == nil {
+		t.Fatal("password reset token was reusable")
+	}
 }
 
 func TestOpenCodeSourcePrecedenceAndOTLP(t *testing.T) {

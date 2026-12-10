@@ -95,12 +95,17 @@ func (s *Server) importFile(c *gin.Context) {
 				return
 			}
 			events = batch.Events
+			if len(events) > telemetry.MaxBatchSize {
+				respondError(c, http.StatusBadRequest, "invalid_import", "Canonical JSON imports are limited to 100 events")
+				return
+			}
 		} else {
 			scanner := bufio.NewScanner(bytes.NewReader(body))
 			scanner.Buffer(make([]byte, 4096), 128<<10)
 			for scanner.Scan() {
 				if len(events) >= telemetry.MaxBatchSize {
-					break
+					respondError(c, http.StatusBadRequest, "invalid_import", "Canonical JSONL imports are limited to 100 events")
+					return
 				}
 				var event telemetry.Event
 				if json.Unmarshal(scanner.Bytes(), &event) == nil {
@@ -207,10 +212,11 @@ func parseUsageCSV(reader io.Reader) ([]telemetry.Event, int, error) {
 			rejected++
 			continue
 		}
-		events = append(events, event)
 		if len(events) >= telemetry.MaxBatchSize {
-			break
+			rejected++
+			continue
 		}
+		events = append(events, event)
 	}
 	return events, rejected, nil
 }

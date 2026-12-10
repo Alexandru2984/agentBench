@@ -74,7 +74,7 @@ func registeredRepository(input string) (string, error) {
 }
 
 func (s *Server) listProjects(c *gin.Context) {
-	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT p.id,p.external_id,p.alias,p.host_id,h.name,p.collection_enabled,p.created_at,(SELECT count(*) FROM agent_sessions s WHERE s.project_id=p.id),(SELECT max(g.observed_at) FROM git_snapshots g WHERE g.project_id=p.id) FROM projects p LEFT JOIN hosts h ON h.id=p.host_id WHERE p.user_id=$1 ORDER BY p.alias`, currentIdentity(c).User.ID)
+	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT p.id,p.external_id,p.alias,p.host_id,h.name,p.collection_enabled,p.created_at,(SELECT count(*) FROM agent_sessions s WHERE s.project_id=p.id),(SELECT max(g.observed_at) FROM git_snapshots g WHERE g.project_id=p.id),p.repository_path IS NOT NULL FROM projects p LEFT JOIN hosts h ON h.id=p.host_id WHERE p.user_id=$1 ORDER BY p.alias`, currentIdentity(c).User.ID)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load projects")
 		return
@@ -88,8 +88,9 @@ func (s *Server) listProjects(c *gin.Context) {
 		var created time.Time
 		var sessions int
 		var lastSnapshot *time.Time
-		if err := rows.Scan(&id, &external, &alias, &hostID, &hostName, &enabled, &created, &sessions, &lastSnapshot); err == nil {
-			items = append(items, gin.H{"id": id, "external_id": external, "alias": alias, "host_id": hostID, "host_name": hostName, "collection_enabled": enabled, "created_at": created, "sessions": sessions, "last_git_snapshot_at": lastSnapshot, "repository_registered": lastSnapshot != nil})
+		var repositoryRegistered bool
+		if err := rows.Scan(&id, &external, &alias, &hostID, &hostName, &enabled, &created, &sessions, &lastSnapshot, &repositoryRegistered); err == nil {
+			items = append(items, gin.H{"id": id, "external_id": external, "alias": alias, "host_id": hostID, "host_name": hostName, "collection_enabled": enabled, "created_at": created, "sessions": sessions, "last_git_snapshot_at": lastSnapshot, "repository_registered": repositoryRegistered})
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "attribution_note": "Repository activity observed during a session is not proof that an agent authored it. Commit messages and source diffs are not collected."})

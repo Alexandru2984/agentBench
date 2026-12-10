@@ -104,7 +104,7 @@ func (s *Server) applyRetention(ctx context.Context, userID string) (map[string]
 	}
 	result := map[string]any{"resource_deleted": 0, "events_deleted": 0, "aggregates_deleted": 0, "batch_limit": 5000}
 	// Aggregate detailed events before expiring them. Unknown values remain NULL.
-	_, err := s.store.Pool.Exec(ctx, `INSERT INTO daily_usage(user_id,day,host_id,project_id,harness,provider,model,source,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,steps,harness_cost_micros,data_quality) SELECT user_id,(observed_at AT TIME ZONE 'Europe/Bucharest')::date,host_id,project_id,harness,coalesce(provider,''),coalesce(model,''),'event-rollup',sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(request_count),sum(harness_cost_micros),'calculated' FROM usage_events WHERE user_id=$1 AND observed_at<now()-($2||' days')::interval AND source<>'opencode-api' GROUP BY user_id,(observed_at AT TIME ZONE 'Europe/Bucharest')::date,host_id,project_id,harness,provider,model ON CONFLICT(user_id,day,source,harness,provider,model,host_id,project_id) DO UPDATE SET input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,steps=EXCLUDED.steps,harness_cost_micros=EXCLUDED.harness_cost_micros,updated_at=now()`, userID, eventDays)
+	_, err := s.store.Pool.Exec(ctx, `INSERT INTO daily_usage(user_id,day,host_id,project_id,harness,provider,model,source,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,steps,harness_cost_micros,data_quality) SELECT user_id,(observed_at AT TIME ZONE 'Europe/Bucharest')::date,host_id,project_id,harness,coalesce(provider,''),coalesce(model,''),'event-rollup',sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(request_count),sum(harness_cost_micros),'calculated' FROM usage_events WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) AND source<>'opencode-api' GROUP BY user_id,(observed_at AT TIME ZONE 'Europe/Bucharest')::date,host_id,project_id,harness,provider,model ON CONFLICT(user_id,day,source,harness,provider,model,host_id,project_id) DO UPDATE SET input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,steps=EXCLUDED.steps,harness_cost_micros=EXCLUDED.harness_cost_micros,updated_at=now()`, userID, eventDays)
 	if err != nil {
 		return result, err
 	}
@@ -113,9 +113,9 @@ func (s *Server) applyRetention(ctx context.Context, userID string) (map[string]
 		query string
 		days  int
 	}{
-		{"resource_deleted", `DELETE FROM resource_samples WHERE id IN (SELECT id FROM resource_samples WHERE user_id=$1 AND observed_at<now()-($2||' days')::interval LIMIT 5000)`, resourceDays},
-		{"events_deleted", `DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events WHERE user_id=$1 AND observed_at<now()-($2||' days')::interval AND source<>'opencode-api' LIMIT 5000)`, eventDays},
-		{"aggregates_deleted", `DELETE FROM daily_usage WHERE id IN (SELECT id FROM daily_usage WHERE user_id=$1 AND day<current_date-($2||' days')::interval LIMIT 5000)`, aggregateDays},
+		{"resource_deleted", `DELETE FROM resource_samples WHERE id IN (SELECT id FROM resource_samples WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) LIMIT 5000)`, resourceDays},
+		{"events_deleted", `DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) AND source<>'opencode-api' LIMIT 5000)`, eventDays},
+		{"aggregates_deleted", `DELETE FROM daily_usage WHERE id IN (SELECT id FROM daily_usage WHERE user_id=$1 AND day<current_date-make_interval(days => $2::int) LIMIT 5000)`, aggregateDays},
 	} {
 		deleted := 0
 		for batch := 0; batch < 20; batch++ {
@@ -144,19 +144,62 @@ func (s *Server) deleteData(c *gin.Context) {
 		return
 	}
 	identity := currentIdentity(c)
+	if input.Scope != "all" && input.ID == "" {
+		respondError(c, http.StatusBadRequest, "validation_error", "A project, host or integration identifier is required")
+		return
+	}
 	var err error
 	switch input.Scope {
-	case "project":
-		_, err = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM projects WHERE id=$1 AND user_id=$2`, input.ID, identity.User.ID)
-	case "host":
-		_, err = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM hosts WHERE id=$1 AND user_id=$2`, input.ID, identity.User.ID)
-	case "integration":
-		_, err = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM usage_events WHERE user_id=$1 AND source=$2`, identity.User.ID, input.ID)
-		if err == nil {
-			_, err = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM daily_usage WHERE user_id=$1 AND source=$2`, identity.User.ID, input.ID)
+	case "project", "host":
+		table := "projects"
+		column := "project_id"
+		if input.Scope == "host" {
+			table, column = "hosts", "host_id"
+		}
+		tx, beginErr := s.store.Pool.Begin(c.Request.Context())
+		if beginErr != nil {
+			err = beginErr
+			break
+		}
+		defer func() { _ = tx.Rollback(c.Request.Context()) }()
+		queries := []string{
+			`DELETE FROM usage_events WHERE user_id=$1 AND ` + column + `=$2`,
+			`DELETE FROM agent_sessions WHERE user_id=$1 AND ` + column + `=$2`,
+			`DELETE FROM daily_usage WHERE user_id=$1 AND ` + column + `=$2`,
+		}
+		if input.Scope == "project" {
+			queries = append(queries, `DELETE FROM git_snapshots WHERE user_id=$1 AND project_id=$2`, `DELETE FROM quality_reports WHERE user_id=$1 AND project_id=$2`)
+		}
+		queries = append(queries, `DELETE FROM `+table+` WHERE id=$2 AND user_id=$1`)
+		var affected int64
+		for _, query := range queries {
+			command, execErr := tx.Exec(c.Request.Context(), query, identity.User.ID, input.ID)
+			err = execErr
+			if err != nil {
+				break
+			}
+			affected = command.RowsAffected()
+		}
+		if err == nil && affected == 0 {
+			respondError(c, http.StatusNotFound, "not_found", "No owned data matched the deletion scope")
+			return
 		}
 		if err == nil {
-			_, err = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM agent_sessions WHERE user_id=$1 AND source=$2`, identity.User.ID, input.ID)
+			err = tx.Commit(c.Request.Context())
+		}
+	case "integration":
+		var totalAffected int64
+		for _, query := range []string{`DELETE FROM usage_events WHERE user_id=$1 AND source=$2`, `DELETE FROM daily_usage WHERE user_id=$1 AND source=$2`, `DELETE FROM agent_sessions WHERE user_id=$1 AND source=$2`} {
+			command, execErr := s.store.Pool.Exec(c.Request.Context(), query, identity.User.ID, input.ID)
+			if execErr != nil {
+				err = execErr
+				break
+			}
+			totalAffected += command.RowsAffected()
+		}
+		if err == nil && totalAffected == 0 {
+			respondError(c, http.StatusNotFound, "not_found", "No owned data matched the integration source")
+			return
 		}
 	case "all":
 		_, err = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM users WHERE id=$1`, identity.User.ID)
@@ -202,6 +245,15 @@ func (s *Server) updateUser(c *gin.Context) {
 		return
 	}
 	identity := currentIdentity(c)
+	var targetRole string
+	if err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT role FROM users WHERE id=$1`, c.Param("id")).Scan(&targetRole); err != nil {
+		respondError(c, http.StatusNotFound, "not_found", "User not found")
+		return
+	}
+	if targetRole == "owner" && (input.Role != "owner" || !input.Active) {
+		respondError(c, http.StatusConflict, "owner_lockout_prevented", "The owner account cannot be demoted or disabled")
+		return
+	}
 	if c.Param("id") == identity.User.ID && (!input.Active || input.Role != identity.User.Role) {
 		respondError(c, http.StatusConflict, "self_lockout_prevented", "You cannot remove your own access or current role")
 		return

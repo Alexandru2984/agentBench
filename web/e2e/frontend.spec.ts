@@ -12,8 +12,8 @@ test('root, assets, SPA navigation and authenticated dashboard work in a real br
   })
   page.on('pageerror', (error) => exceptions.push(error.message))
   page.on('requestfailed', (request) => {
-    const expectedStreamClose = request.url().endsWith('/api/v1/live') && request.failure()?.errorText === 'net::ERR_ABORTED'
-    if (!expectedStreamClose) failedRequests.push(`${request.method()} ${request.url()}: ${request.failure()?.errorText}`)
+    const expectedNavigationAbort = request.method() === 'GET' && request.url().includes('/api/v1/') && request.failure()?.errorText === 'net::ERR_ABORTED'
+    if (!expectedNavigationAbort) failedRequests.push(`${request.method()} ${request.url()}: ${request.failure()?.errorText}`)
   })
   page.on('download', (download) => downloads.push(download.suggestedFilename()))
   page.on('response', (response) => {

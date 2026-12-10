@@ -131,8 +131,8 @@ type pricingInput struct {
 
 func (s *Server) createPricing(c *gin.Context) {
 	var input pricingInput
-	if err := decodeStrict(c, &input, 64<<10); err != nil || !validCurrency(input.Currency) {
-		respondError(c, http.StatusBadRequest, "validation_error", "Invalid pricing fields")
+	if err := decodeStrict(c, &input, 64<<10); err != nil || !validCurrency(input.Currency) || !strings.EqualFold(input.Currency, "USD") {
+		respondError(c, http.StatusBadRequest, "validation_error", "Invalid pricing fields; API-equivalent rates currently require USD")
 		return
 	}
 	effective, err := time.Parse("2006-01-02", input.EffectiveFrom)
@@ -231,7 +231,7 @@ func (s *Server) subscriptionAnalytics(c *gin.Context) {
 		return
 	}
 	var tokens, sessions *int64
-	if err := s.store.Pool.QueryRow(c.Request.Context(), combinedUsageCTE+`SELECT sum(coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0)),sum(sessions) FROM combined WHERE 1=1`+filters, args...).Scan(&tokens, &sessions); err != nil {
+	if err := s.store.Pool.QueryRow(c.Request.Context(), combinedUsageCTE+`SELECT sum(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR cache_read_tokens IS NOT NULL OR cache_write_tokens IS NOT NULL THEN coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0) END),sum(sessions) FROM combined WHERE 1=1`+filters, args...).Scan(&tokens, &sessions); err != nil {
 		respondError(c, http.StatusInternalServerError, "analytics_failed", "Unable to calculate subscription efficiency")
 		return
 	}

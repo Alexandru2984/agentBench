@@ -90,10 +90,26 @@ func (s *Server) overview(c *gin.Context) {
 	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM projects WHERE user_id=$1`, identity.User.ID).Scan(&totals.Projects)
 	var collectorsOnline int
 	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM collectors WHERE user_id=$1 AND enabled AND revoked_at IS NULL AND last_heartbeat_at>now()-interval '3 minutes'`, identity.User.ID).Scan(&collectorsOnline)
+	currencyCosts := []gin.H{}
+	currencyRows, currencyErr := s.store.Pool.Query(c.Request.Context(), `SELECT currency,sum(CASE billing_cycle WHEN 'monthly' THEN price_minor ELSE price_minor/12 END) FROM subscriptions WHERE user_id=$1 AND active GROUP BY currency ORDER BY currency`, identity.User.ID)
+	if currencyErr == nil {
+		for currencyRows.Next() {
+			var currency string
+			var monthly int64
+			if currencyRows.Scan(&currency, &monthly) == nil {
+				currencyCosts = append(currencyCosts, gin.H{"currency": currency, "monthly_minor": monthly, "annualized_minor": monthly * 12})
+			}
+		}
+		currencyRows.Close()
+	}
 	var monthlyMinor *int64
 	var currency string
-	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT sum(CASE billing_cycle WHEN 'monthly' THEN price_minor ELSE price_minor/12 END),max(currency) FROM subscriptions WHERE user_id=$1 AND active`, identity.User.ID).Scan(&monthlyMinor, &currency)
-	c.JSON(http.StatusOK, gin.H{"range": rangeValue, "tokens": gin.H{"input": totals.Input, "output": totals.Output, "cache_read": totals.CacheRead, "cache_write": totals.CacheWrite, "reasoning": totals.Reasoning, "total_processed": totalProcessed(totals.Input, totals.Output, totals.CacheRead, totals.CacheWrite)}, "steps": totals.Steps, "sessions": totals.Sessions, "active_sessions": totals.Active, "projects": totals.Projects, "collectors_online": collectorsOnline, "harness_cost_micros": totals.HarnessCost, "monthly_subscription_minor": monthlyMinor, "currency": currency, "coverage": gin.H{"classification": "observed_usage", "message": "Totals describe observed telemetry only. Unknown categories are not converted to zero."}})
+	if len(currencyCosts) == 1 {
+		currency, _ = currencyCosts[0]["currency"].(string)
+		monthly, _ := currencyCosts[0]["monthly_minor"].(int64)
+		monthlyMinor = &monthly
+	}
+	c.JSON(http.StatusOK, gin.H{"range": rangeValue, "tokens": gin.H{"input": totals.Input, "output": totals.Output, "cache_read": totals.CacheRead, "cache_write": totals.CacheWrite, "reasoning": totals.Reasoning, "total_processed": totalProcessed(totals.Input, totals.Output, totals.CacheRead, totals.CacheWrite)}, "steps": totals.Steps, "sessions": totals.Sessions, "active_sessions": totals.Active, "projects": totals.Projects, "collectors_online": collectorsOnline, "harness_cost_micros": totals.HarnessCost, "monthly_subscription_minor": monthlyMinor, "monthly_subscription_currencies": currencyCosts, "currency": currency, "coverage": gin.H{"classification": "observed_usage", "message": "Totals describe observed telemetry only. Unknown categories are not converted to zero."}})
 }
 
 func analyticsFilters(c *gin.Context, userID string, rangeValue dateRange) (string, []any) {

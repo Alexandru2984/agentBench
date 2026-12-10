@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Activity, ChartNoAxesCombined, Cable, FlaskConical, ChevronLeft, CloudDownload, Code2, CreditCard, Database, Gauge, HardDrive, ArrowDownToLine, Menu, Moon, PanelsTopLeft, Search, Settings, ShieldCheck, Sun, SunMoon, X, type LucideIcon } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { useI18n, type MessageKey } from '../lib/i18n'
+import { useI18n, setDisplayTimezone, type MessageKey } from '../lib/i18n'
 import type { Project, User } from '../lib/types'
 import { Button, Dialog } from './ui'
 
@@ -27,6 +27,7 @@ const navGroups: { label: string; items: { path: string; key: MessageKey; icon: 
 export function AppProviders({ user, setUser, children }: { user: User; setUser: (user: User | null) => void; children: ReactNode }) {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const query = useMemo(() => { const params = new URLSearchParams(); Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value) }); return params.toString() }, [filters])
+  useEffect(() => { setDisplayTimezone(user.timezone) }, [user.timezone])
   return <AppContext.Provider value={{ user, setUser, filters, setFilters, query }}>{children}</AppContext.Provider>
 }
 
@@ -57,7 +58,7 @@ export function Layout() {
     events.addEventListener('update', () => { const now = Date.now(); if (now - last > 2000) { last = now; void queryClient.invalidateQueries({ queryKey: ['overview'] }); void queryClient.invalidateQueries({ queryKey: ['live-sessions'] }) } })
     return () => events.close()
   }, [queryClient])
-  const logout = async () => { try { await api('/auth/logout', { method: 'POST' }) } finally { setUser(null); navigate('/login') } }
+  const logout = async () => { try { await api('/auth/logout', { method: 'POST' }) } finally { setUser(null); window.location.replace('/login') } }
   const toggleCollapsed = () => { const next = !collapsed; setCollapsed(next); localStorage.setItem('agentbench.sidebar', next ? 'collapsed' : 'expanded') }
   const allNav = navGroups.flatMap((group) => group.items)
   const filteredCommands = allNav.filter((item) => t(item.key).toLowerCase().includes(commandQuery.toLowerCase()))

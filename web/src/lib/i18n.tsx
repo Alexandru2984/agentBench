@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import { setDisplayLocale, setDisplayTimezone } from './format'
 
 export const messages = {
   en: {
@@ -13,8 +14,9 @@ export type Locale = keyof typeof messages
 export type MessageKey = keyof typeof messages.en
 const I18nContext = createContext<{ locale: Locale; setLocale: (locale: Locale) => void; t: (key: MessageKey) => string }>({ locale: 'en', setLocale: () => undefined, t: (key) => messages.en[key] })
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(() => localStorage.getItem('agentbench.locale') === 'ro' ? 'ro' : 'en')
-  const setLocale = (next: Locale) => { localStorage.setItem('agentbench.locale', next); setLocaleState(next); document.documentElement.lang = next }
+  const [locale, setLocaleState] = useState<Locale>(() => { const initial = localStorage.getItem('agentbench.locale') === 'ro' ? 'ro' : 'en'; setDisplayLocale(initial); return initial })
+  const setLocale = (next: Locale) => { localStorage.setItem('agentbench.locale', next); setDisplayLocale(next); setLocaleState(next); document.documentElement.lang = next }
   return <I18nContext.Provider value={{ locale, setLocale, t: (key) => messages[locale][key] }}>{children}</I18nContext.Provider>
 }
 export const useI18n = () => useContext(I18nContext)
+export { setDisplayTimezone }
