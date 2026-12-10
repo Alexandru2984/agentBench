@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import path from 'node:path'
 
 test('filters, project Git, collectors, settings, administration and recovery are connected', async ({ page }) => {
   await page.goto('/login')
@@ -34,7 +35,7 @@ test('filters, project Git, collectors, settings, administration and recovery ar
   await page.getByRole('button', { name: 'Register project' }).click()
   await page.getByLabel('Project alias').fill('E2E project')
   await page.getByLabel('External identifier').fill('e2e-project')
-  await page.getByLabel('Existing Git work tree (optional)').fill('/home/micu/agentbench')
+  await page.getByLabel('Existing Git work tree (optional)').fill(path.resolve('test-results/git-fixture'))
   await page.getByRole('button', { name: 'Register', exact: true }).click()
   await expect(page.getByText('E2E project', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Collect read-only Git snapshot' }).click()
