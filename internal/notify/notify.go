@@ -46,6 +46,13 @@ func (s *Service) Notify(ctx context.Context, userID, dedupKey, severity, title,
 	return s.sendEmail(ctx, email, title, message)
 }
 
+func (s *Service) SendPasswordReset(ctx context.Context, recipient, resetURL string) error {
+	if s.apiKey == "" {
+		return fmt.Errorf("Resend is not configured")
+	}
+	return s.sendEmail(ctx, recipient, "AgentBench password reset", "A password reset was requested for your AgentBench account. Use this one-time link within 30 minutes:\n\n"+resetURL+"\n\nIf you did not request it, you can ignore this email.")
+}
+
 func (s *Service) sendEmail(ctx context.Context, recipient, subject, message string) error {
 	payload, err := json.Marshal(map[string]any{"from": s.from, "to": []string{recipient}, "subject": subject, "text": message + "\n\nThis is an observed AgentBench notification, not a provider quota forecast."})
 	if err != nil {
