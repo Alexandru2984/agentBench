@@ -4,7 +4,9 @@ import (
 	"context"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
+	pathpkg "path"
 	"strings"
 	"sync"
 	"time"
@@ -149,6 +151,11 @@ func (s *Server) ready(c *gin.Context) {
 func (s *Server) requestMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
+		if c.Request.URL.Path != "/api/v1/live" {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+			defer cancel()
+			c.Request = c.Request.WithContext(ctx)
+		}
 		requestID := c.GetHeader("X-Request-ID")
 		if len(requestID) < 8 || len(requestID) > 64 || strings.ContainsAny(requestID, "\r\n") {
 			requestID = randomID()
@@ -174,23 +181,39 @@ func (s *Server) apiHeaders() gin.HandlerFunc {
 }
 
 func (s *Server) spa(c *gin.Context) {
-	if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.Method != http.MethodGet {
+	if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Vary", "Cookie, Authorization")
 		respondError(c, http.StatusNotFound, "not_found", "Resource not found")
+		return
+	}
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		respondError(c, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET and HEAD are supported for frontend resources")
 		return
 	}
 	if s.assets == nil {
 		c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte("AgentBench API is running. Build the frontend to enable the dashboard."))
 		return
 	}
-	path := strings.TrimPrefix(c.Request.URL.Path, "/")
-	if path == "" {
-		path = "index.html"
+	assetPath, ok := safeAssetPath(c.Request.URL.Path)
+	if !ok {
+		respondError(c, http.StatusNotFound, "not_found", "Frontend asset not found")
+		return
 	}
-	if data, err := fs.ReadFile(s.assets, path); err == nil && !strings.Contains(path, "..") {
-		if strings.HasPrefix(path, "assets/") {
+	if data, err := fs.ReadFile(s.assets, assetPath); err == nil {
+		if strings.HasPrefix(assetPath, "assets/") {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		} else if assetPath == "index.html" {
+			c.Header("Cache-Control", "no-cache")
+		} else {
+			c.Header("Cache-Control", "public, max-age=300")
 		}
-		c.Data(http.StatusOK, mimeType(path), data)
+		c.Data(http.StatusOK, mimeType(assetPath), data)
+		return
+	}
+	// A missing file with an extension is a missing asset, not an SPA route.
+	if pathpkg.Ext(assetPath) != "" {
+		respondError(c, http.StatusNotFound, "not_found", "Frontend asset not found")
 		return
 	}
 	data, err := fs.ReadFile(s.assets, "index.html")
@@ -202,21 +225,42 @@ func (s *Server) spa(c *gin.Context) {
 	c.Data(http.StatusOK, "text/html; charset=utf-8", data)
 }
 
-func mimeType(path string) string {
-	switch {
-	case strings.HasSuffix(path, ".js"):
-		return "text/javascript; charset=utf-8"
-	case strings.HasSuffix(path, ".css"):
-		return "text/css; charset=utf-8"
-	case strings.HasSuffix(path, ".svg"):
-		return "image/svg+xml"
-	case strings.HasSuffix(path, ".png"):
-		return "image/png"
-	case strings.HasSuffix(path, ".webmanifest"):
-		return "application/manifest+json"
-	default:
-		return "application/octet-stream"
+func safeAssetPath(requestPath string) (string, bool) {
+	value := strings.TrimPrefix(requestPath, "/")
+	if value == "" {
+		return "index.html", true
 	}
+	if strings.ContainsRune(value, '\x00') || strings.Contains(value, "\\") {
+		return "", false
+	}
+	cleaned := pathpkg.Clean(value)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") || cleaned != value {
+		return "", false
+	}
+	return cleaned, true
+}
+
+func mimeType(path string) string {
+	overrides := map[string]string{
+		".html":        "text/html; charset=utf-8",
+		".js":          "text/javascript; charset=utf-8",
+		".css":         "text/css; charset=utf-8",
+		".svg":         "image/svg+xml",
+		".json":        "application/json; charset=utf-8",
+		".xml":         "application/xml; charset=utf-8",
+		".txt":         "text/plain; charset=utf-8",
+		".webmanifest": "application/manifest+json",
+		".woff":        "font/woff",
+		".woff2":       "font/woff2",
+		".ico":         "image/x-icon",
+	}
+	if value, ok := overrides[strings.ToLower(pathpkg.Ext(path))]; ok {
+		return value
+	}
+	if value := mime.TypeByExtension(strings.ToLower(pathpkg.Ext(path))); value != "" {
+		return value
+	}
+	return "application/octet-stream"
 }
 
 func randomID() string {
