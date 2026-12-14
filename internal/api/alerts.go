@@ -28,4 +28,5 @@ func (s *Server) runAlerts(ctx context.Context) {
 		}
 		rows.Close()
 	}
+	s.evaluateBudgetAlerts(ctx)
 }

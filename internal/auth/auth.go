@@ -102,6 +102,10 @@ func (s *Service) Bootstrap(ctx context.Context, email, password string) (User, 
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (Identity, string, error) {
+	return s.LoginWithMeta(ctx, email, password, "", "")
+}
+
+func (s *Service) LoginWithMeta(ctx context.Context, email, password, userAgent, ipPrefix string) (Identity, string, error) {
 	var user User
 	var hash string
 	var active bool
@@ -118,10 +122,10 @@ func (s *Service) Login(ctx context.Context, email, password string) (Identity, 
 		_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'login_failed')`, user.ID)
 		return Identity{}, "", ErrInvalidCredentials
 	}
-	return s.createSession(ctx, user)
+	return s.createSession(ctx, user, userAgent, ipPrefix)
 }
 
-func (s *Service) createSession(ctx context.Context, user User) (Identity, string, error) {
+func (s *Service) createSession(ctx context.Context, user User, userAgent, ipPrefix string) (Identity, string, error) {
 	token, err := randomToken(32)
 	if err != nil {
 		return Identity{}, "", err
@@ -130,15 +134,95 @@ func (s *Service) createSession(ctx context.Context, user User) (Identity, strin
 	if err != nil {
 		return Identity{}, "", err
 	}
+	if len(userAgent) > 240 {
+		userAgent = userAgent[:240]
+	}
+	if len(ipPrefix) > 64 {
+		ipPrefix = ipPrefix[:64]
+	}
 	identity := Identity{User: user, CSRFToken: csrf, ExpiresAt: time.Now().Add(SessionDuration)}
 	tokenHash := sha256.Sum256([]byte(token))
 	csrfHash := sha256.Sum256([]byte(csrf))
-	err = s.db.QueryRow(ctx, `INSERT INTO auth_sessions(user_id,token_hash,csrf_hash,expires_at) VALUES($1,$2,$3,$4) RETURNING id`, user.ID, tokenHash[:], csrfHash[:], identity.ExpiresAt).Scan(&identity.SessionID)
+	err = s.db.QueryRow(ctx, `INSERT INTO auth_sessions(user_id,token_hash,csrf_hash,expires_at,user_agent,ip_prefix) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, user.ID, tokenHash[:], csrfHash[:], identity.ExpiresAt, userAgent, ipPrefix).Scan(&identity.SessionID)
 	if err != nil {
 		return Identity{}, "", err
 	}
-	_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'login_succeeded')`, user.ID)
+	_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type,detail) VALUES($1,'login_succeeded',$2)`, user.ID, ipPrefix)
 	return identity, token, nil
+}
+
+type SessionInfo struct {
+	ID         string    `json:"id"`
+	UserAgent  string    `json:"user_agent"`
+	IPPrefix   string    `json:"ip_prefix"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	Current    bool      `json:"current"`
+}
+
+func (s *Service) ListSessions(ctx context.Context, userID, currentSessionID string) ([]SessionInfo, error) {
+	rows, err := s.db.Query(ctx, `SELECT id,user_agent,ip_prefix,created_at,last_seen_at,expires_at FROM auth_sessions WHERE user_id=$1 AND expires_at>now() ORDER BY last_seen_at DESC LIMIT 50`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SessionInfo{}
+	for rows.Next() {
+		var item SessionInfo
+		if err := rows.Scan(&item.ID, &item.UserAgent, &item.IPPrefix, &item.CreatedAt, &item.LastSeenAt, &item.ExpiresAt); err == nil {
+			item.Current = item.ID == currentSessionID
+			items = append(items, item)
+		}
+	}
+	return items, rows.Err()
+}
+
+func (s *Service) RevokeSession(ctx context.Context, userID, sessionID string) (bool, error) {
+	cmd, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE id=$1 AND user_id=$2`, sessionID, userID)
+	if err != nil {
+		return false, err
+	}
+	if cmd.RowsAffected() > 0 {
+		_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type,detail) VALUES($1,'session_revoked',$2)`, userID, sessionID)
+		return true, nil
+	}
+	return false, nil
+}
+
+func (s *Service) RevokeOtherSessions(ctx context.Context, userID, currentSessionID string) (int64, error) {
+	cmd, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id=$1 AND id<>$2`, userID, currentSessionID)
+	if err != nil {
+		return 0, err
+	}
+	if cmd.RowsAffected() > 0 {
+		_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type,detail) VALUES($1,'other_sessions_revoked',$2)`, userID, fmt.Sprintf("count=%d", cmd.RowsAffected()))
+	}
+	return cmd.RowsAffected(), nil
+}
+
+func (s *Service) CreateUser(ctx context.Context, email, password, role string) (User, error) {
+	hash, err := HashPassword(password)
+	if err != nil {
+		return User{}, err
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var user User
+	err = tx.QueryRow(ctx, `INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3) RETURNING id,email,role,locale,timezone`, strings.ToLower(strings.TrimSpace(email)), hash, role).Scan(&user.ID, &user.Email, &user.Role, &user.Locale, &user.Timezone)
+	if err != nil {
+		return User{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO settings(user_id) VALUES($1)`, user.ID); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, err
+	}
+	return user, nil
 }
 
 func (s *Service) Authenticate(ctx context.Context, token string) (Identity, error) {

@@ -41,6 +41,15 @@ func (s *Server) markNotificationRead(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"read": true})
 }
 
+func (s *Server) markAllNotificationsRead(c *gin.Context) {
+	cmd, err := s.store.Pool.Exec(c.Request.Context(), `UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL`, currentIdentity(c).User.ID)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "database_error", "Unable to mark notifications read")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": cmd.RowsAffected()})
+}
+
 func (s *Server) getSettings(c *gin.Context) {
 	identity := currentIdentity(c)
 	var resourceDays, eventDays, aggregateDays int
@@ -243,6 +252,30 @@ func (s *Server) listUsers(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (s *Server) createUser(c *gin.Context) {
+	identity := currentIdentity(c)
+	if identity.User.Role != "owner" {
+		respondError(c, http.StatusForbidden, "forbidden", "Only the owner can create new accounts")
+		return
+	}
+	var input struct {
+		Email    string `json:"email" binding:"required,email,max=320"`
+		Password string `json:"password" binding:"required,min=12,max=1024"`
+		Role     string `json:"role" binding:"required,oneof=admin member"`
+	}
+	if err := decodeStrict(c, &input, 16<<10); err != nil {
+		respondError(c, http.StatusBadRequest, "validation_error", "Valid email, password (12+ chars) and role (admin or member) are required")
+		return
+	}
+	user, err := s.auth.CreateUser(c.Request.Context(), input.Email, input.Password, input.Role)
+	if err != nil {
+		respondError(c, http.StatusConflict, "user_exists", "Unable to create user; email may already be registered")
+		return
+	}
+	_, _ = s.store.Pool.Exec(c.Request.Context(), `INSERT INTO security_events(user_id,event_type,detail) VALUES($1,'admin_user_created',$2)`, identity.User.ID, fmt.Sprintf("target=%s role=%s", user.ID, user.Role))
+	c.JSON(http.StatusCreated, gin.H{"user": user})
 }
 
 func (s *Server) updateUser(c *gin.Context) {

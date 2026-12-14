@@ -167,3 +167,29 @@ func (s *Server) listBenchmarkRuns(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "comparison_note": "A single run does not establish a universal winner. Compare acceptance, time and observed cost together; check sample sizes and environment differences."})
 }
+
+func (s *Server) deleteBenchmark(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Benchmark definition not found")
+		return
+	}
+	cmd, err := s.store.Pool.Exec(c.Request.Context(), `DELETE FROM benchmark_definitions WHERE id=$1 AND user_id=$2`, c.Param("id"), currentIdentity(c).User.ID)
+	if err != nil || cmd.RowsAffected() == 0 {
+		respondError(c, http.StatusNotFound, "not_found", "Benchmark definition not found")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *Server) deleteBenchmarkRun(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Benchmark run not found")
+		return
+	}
+	cmd, err := s.store.Pool.Exec(c.Request.Context(), `DELETE FROM benchmark_runs WHERE id=$1 AND user_id=$2`, c.Param("id"), currentIdentity(c).User.ID)
+	if err != nil || cmd.RowsAffected() == 0 {
+		respondError(c, http.StatusNotFound, "not_found", "Benchmark run not found")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

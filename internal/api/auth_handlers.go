@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -39,7 +40,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 		respondError(c, http.StatusConflict, "bootstrap_closed", "Initial account creation is closed")
 		return
 	}
-	identity, token, err := s.auth.Login(c.Request.Context(), user.Email, input.Password)
+	identity, token, err := s.auth.LoginWithMeta(c.Request.Context(), user.Email, input.Password, sanitizeUserAgent(c.GetHeader("User-Agent")), anonymizeIP(c.ClientIP()))
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "session_failed", "Account created; please sign in")
 		return
@@ -58,7 +59,7 @@ func (s *Server) login(c *gin.Context) {
 		respondError(c, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts for this account; try again later")
 		return
 	}
-	identity, token, err := s.auth.Login(c.Request.Context(), input.Email, input.Password)
+	identity, token, err := s.auth.LoginWithMeta(c.Request.Context(), input.Email, input.Password, sanitizeUserAgent(c.GetHeader("User-Agent")), anonymizeIP(c.ClientIP()))
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			respondError(c, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect")
@@ -145,6 +146,82 @@ func (s *Server) securityEvents(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (s *Server) listAuthSessions(c *gin.Context) {
+	identity := currentIdentity(c)
+	items, err := s.auth.ListSessions(c.Request.Context(), identity.User.ID, identity.SessionID)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load active sessions")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "privacy_note": "IP addresses are stored truncated to /24 (IPv4) or /48 (IPv6) prefixes."})
+}
+
+func (s *Server) revokeAuthSession(c *gin.Context) {
+	sessionID := c.Param("id")
+	if !isValidUUID(sessionID) {
+		respondError(c, http.StatusNotFound, "not_found", "Session not found")
+		return
+	}
+	identity := currentIdentity(c)
+	revoked, err := s.auth.RevokeSession(c.Request.Context(), identity.User.ID, sessionID)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "database_error", "Unable to revoke session")
+		return
+	}
+	if !revoked {
+		respondError(c, http.StatusNotFound, "not_found", "Session not found")
+		return
+	}
+	if sessionID == identity.SessionID {
+		s.sse.disconnectUser(identity.User.ID)
+		s.clearSessionCookie(c)
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *Server) revokeOtherAuthSessions(c *gin.Context) {
+	identity := currentIdentity(c)
+	revoked, err := s.auth.RevokeOtherSessions(c.Request.Context(), identity.User.ID, identity.SessionID)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "database_error", "Unable to revoke other sessions")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"revoked": revoked})
+}
+
+func anonymizeIP(raw string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		prefix, err := addr.Prefix(24)
+		if err == nil {
+			return prefix.Masked().String()
+		}
+	} else {
+		prefix, err := addr.Prefix(48)
+		if err == nil {
+			return prefix.Masked().String()
+		}
+	}
+	return ""
+}
+
+func sanitizeUserAgent(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	if len(cleaned) > 200 {
+		cleaned = cleaned[:200]
+	}
+	return cleaned
 }
 
 func normalizeEmail(value string) string { return strings.ToLower(strings.TrimSpace(value)) }

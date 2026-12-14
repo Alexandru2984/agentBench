@@ -25,7 +25,7 @@ func New(db *pgxpool.Pool, apiKey, from string) *Service {
 
 func (s *Service) Notify(ctx context.Context, userID, dedupKey, severity, title, message string, cooldown time.Duration) error {
 	var recentlySent bool
-	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM notifications WHERE user_id=$1 AND dedup_key=$2 AND created_at>now()-($3||' milliseconds')::interval)`, userID, dedupKey, cooldown.Milliseconds()).Scan(&recentlySent); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM notifications WHERE user_id=$1 AND dedup_key=$2 AND created_at>now()-make_interval(secs => $3::double precision))`, userID, dedupKey, cooldown.Seconds()).Scan(&recentlySent); err != nil {
 		return err
 	}
 	if recentlySent {

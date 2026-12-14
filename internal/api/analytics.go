@@ -281,12 +281,19 @@ func (s *Server) listSessions(c *gin.Context) {
 		args = append(args, parsedTo)
 		where += fmt.Sprintf(" AND COALESCE(s.started_at,s.last_event_at,s.created_at)<=$%d", len(args))
 	}
+	if c.Query("starred") == "true" {
+		where += " AND COALESCE(a.starred,false)=true"
+	}
+	if tag := strings.ToLower(strings.TrimSpace(c.Query("tag"))); tag != "" && len(tag) <= 32 {
+		args = append(args, tag)
+		where += fmt.Sprintf(" AND $%d = ANY(COALESCE(a.tags,'{}'))", len(args))
+	}
 	if query := strings.TrimSpace(c.Query("q")); query != "" {
 		args = append(args, "%"+escapeLike(query)+"%")
-		where += fmt.Sprintf(` AND (s.external_id ILIKE $%d ESCAPE '\' OR s.model ILIKE $%d ESCAPE '\' OR s.provider ILIKE $%d ESCAPE '\')`, len(args), len(args), len(args))
+		where += fmt.Sprintf(` AND (s.external_id ILIKE $%d ESCAPE '\' OR s.model ILIKE $%d ESCAPE '\' OR s.provider ILIKE $%d ESCAPE '\' OR COALESCE(a.note,'') ILIKE $%d ESCAPE '\')`, len(args), len(args), len(args), len(args))
 	}
 	var total int64
-	if err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM agent_sessions s WHERE `+where, args...).Scan(&total); err != nil {
+	if err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM agent_sessions s LEFT JOIN session_annotations a ON a.session_id=s.id WHERE `+where, args...).Scan(&total); err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to count sessions")
 		return
 	}
@@ -304,7 +311,7 @@ func (s *Server) listSessions(c *gin.Context) {
 		direction = "ASC"
 	}
 	args = append(args, pageSize, (page-1)*pageSize)
-	query := `SELECT s.id,s.external_id,s.harness,s.provider,s.model,s.status,s.started_at,s.ended_at,s.last_event_at,s.source,s.data_quality,p.alias,u.input_tokens,u.output_tokens,u.cache_read_tokens,u.cache_write_tokens,u.reasoning_tokens,u.total_tokens,u.requests,u.errors,u.harness_cost_micros FROM agent_sessions s LEFT JOIN projects p ON p.id=s.project_id LEFT JOIN LATERAL (SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(cache_read_tokens) cache_read_tokens,sum(cache_write_tokens) cache_write_tokens,sum(reasoning_tokens) reasoning_tokens,sum(total_tokens) total_tokens,sum(request_count) requests,count(error_category) errors,sum(harness_cost_micros) harness_cost_micros FROM usage_events e WHERE e.session_id=s.id) u ON true WHERE ` + where + ` ORDER BY ` + sortColumn + ` ` + direction + ` NULLS LAST LIMIT $` + strconv.Itoa(len(args)-1) + ` OFFSET $` + strconv.Itoa(len(args))
+	query := `SELECT s.id,s.external_id,s.harness,s.provider,s.model,s.status,s.started_at,s.ended_at,s.last_event_at,s.source,s.data_quality,p.alias,u.input_tokens,u.output_tokens,u.cache_read_tokens,u.cache_write_tokens,u.reasoning_tokens,u.total_tokens,u.requests,u.errors,u.harness_cost_micros,COALESCE(a.starred,false),COALESCE(a.tags,'{}'),COALESCE(a.note,'') FROM agent_sessions s LEFT JOIN projects p ON p.id=s.project_id LEFT JOIN session_annotations a ON a.session_id=s.id LEFT JOIN LATERAL (SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(cache_read_tokens) cache_read_tokens,sum(cache_write_tokens) cache_write_tokens,sum(reasoning_tokens) reasoning_tokens,sum(total_tokens) total_tokens,sum(request_count) requests,count(error_category) errors,sum(harness_cost_micros) harness_cost_micros FROM usage_events e WHERE e.session_id=s.id) u ON true WHERE ` + where + ` ORDER BY ` + sortColumn + ` ` + direction + ` NULLS LAST LIMIT $` + strconv.Itoa(len(args)-1) + ` OFFSET $` + strconv.Itoa(len(args))
 	rows, err := s.store.Pool.Query(c.Request.Context(), query, args...)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load sessions")
@@ -324,12 +331,17 @@ func (s *Server) listSessions(c *gin.Context) {
 type rowScanner interface{ Scan(...any) error }
 
 func scanSession(row rowScanner) (gin.H, error) {
-	var id, external, harness, status, source, quality string
+	var id, external, harness, status, source, quality, note string
 	var provider, model, project *string
 	var started, ended, last *time.Time
 	var input, output, read, write, reasoning, totalTokens, requests, errorsCount, cost *int64
-	err := row.Scan(&id, &external, &harness, &provider, &model, &status, &started, &ended, &last, &source, &quality, &project, &input, &output, &read, &write, &reasoning, &totalTokens, &requests, &errorsCount, &cost)
-	return gin.H{"id": id, "external_id": external, "harness": harness, "provider": provider, "model": model, "status": status, "started_at": started, "ended_at": ended, "last_event_at": last, "source": source, "data_quality": quality, "project": project, "tokens": gin.H{"input": input, "output": output, "cache_read": read, "cache_write": write, "reasoning": reasoning, "total_processed": totalTokens}, "requests": requests, "errors": errorsCount, "harness_cost_micros": cost, "duration_seconds": durationSeconds(started, ended, last)}, err
+	var starred bool
+	var tags []string
+	err := row.Scan(&id, &external, &harness, &provider, &model, &status, &started, &ended, &last, &source, &quality, &project, &input, &output, &read, &write, &reasoning, &totalTokens, &requests, &errorsCount, &cost, &starred, &tags, &note)
+	if tags == nil {
+		tags = []string{}
+	}
+	return gin.H{"id": id, "external_id": external, "harness": harness, "provider": provider, "model": model, "status": status, "started_at": started, "ended_at": ended, "last_event_at": last, "source": source, "data_quality": quality, "project": project, "tokens": gin.H{"input": input, "output": output, "cache_read": read, "cache_write": write, "reasoning": reasoning, "total_processed": totalTokens}, "requests": requests, "errors": errorsCount, "harness_cost_micros": cost, "duration_seconds": durationSeconds(started, ended, last), "starred": starred, "tags": tags, "note": note}, err
 }
 
 func durationSeconds(started, ended, last *time.Time) *int64 {
@@ -353,7 +365,7 @@ func (s *Server) sessionDetail(c *gin.Context) {
 		return
 	}
 	identity := currentIdentity(c)
-	row := s.store.Pool.QueryRow(c.Request.Context(), `SELECT s.id,s.external_id,s.harness,s.provider,s.model,s.status,s.started_at,s.ended_at,s.last_event_at,s.source,s.data_quality,p.alias,u.input_tokens,u.output_tokens,u.cache_read_tokens,u.cache_write_tokens,u.reasoning_tokens,u.total_tokens,u.requests,u.errors,u.harness_cost_micros FROM agent_sessions s LEFT JOIN projects p ON p.id=s.project_id LEFT JOIN LATERAL (SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(cache_read_tokens) cache_read_tokens,sum(cache_write_tokens) cache_write_tokens,sum(reasoning_tokens) reasoning_tokens,sum(total_tokens) total_tokens,sum(request_count) requests,count(error_category) errors,sum(harness_cost_micros) harness_cost_micros FROM usage_events e WHERE e.session_id=s.id) u ON true WHERE s.id=$1 AND s.user_id=$2`, c.Param("id"), identity.User.ID)
+	row := s.store.Pool.QueryRow(c.Request.Context(), `SELECT s.id,s.external_id,s.harness,s.provider,s.model,s.status,s.started_at,s.ended_at,s.last_event_at,s.source,s.data_quality,p.alias,u.input_tokens,u.output_tokens,u.cache_read_tokens,u.cache_write_tokens,u.reasoning_tokens,u.total_tokens,u.requests,u.errors,u.harness_cost_micros,COALESCE(a.starred,false),COALESCE(a.tags,'{}'),COALESCE(a.note,'') FROM agent_sessions s LEFT JOIN projects p ON p.id=s.project_id LEFT JOIN session_annotations a ON a.session_id=s.id LEFT JOIN LATERAL (SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(cache_read_tokens) cache_read_tokens,sum(cache_write_tokens) cache_write_tokens,sum(reasoning_tokens) reasoning_tokens,sum(total_tokens) total_tokens,sum(request_count) requests,count(error_category) errors,sum(harness_cost_micros) harness_cost_micros FROM usage_events e WHERE e.session_id=s.id) u ON true WHERE s.id=$1 AND s.user_id=$2`, c.Param("id"), identity.User.ID)
 	item, err := scanSession(row)
 	if err != nil {
 		respondError(c, http.StatusNotFound, "not_found", "Session not found")
