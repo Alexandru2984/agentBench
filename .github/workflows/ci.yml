@@ -12,6 +12,7 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18
@@ -36,13 +37,23 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Check Go formatting
+        run: |
+          unformatted=$(gofmt -l ./cmd ./internal ./web)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
       - run: cd web && npm ci --no-audit --no-fund && npm run build
       - run: go vet ./...
-      - run: go test -p=2 -race ./...
+      - run: go test -p=2 -race -coverprofile=coverage.out ./...
+      - run: go tool cover -func=coverage.out | tail -1
       - run: go build -trimpath ./cmd/agentbench ./cmd/agentbench-collector
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: web
@@ -57,9 +68,15 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Verify SEO and PWA static assets
+        run: |
+          for asset in dist/index.html dist/robots.txt dist/sitemap.xml dist/site.webmanifest dist/og-card.svg dist/favicon.svg; do
+            test -s "$asset"
+          done
       - run: npm audit --omit=dev --audit-level=high
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18
@@ -96,6 +113,7 @@ jobs:
           retention-days: 7
   collector-builds:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

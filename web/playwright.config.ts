@@ -18,7 +18,7 @@ export default defineConfig({
     reducedMotion: 'reduce',
   },
   webServer: {
-    command: '../bin/agentbench',
+    command: process.env.AGENTBENCH_E2E_BINARY || '../bin/agentbench',
     url: 'http://127.0.0.1:18122/readyz',
     reuseExistingServer: false,
     timeout: 30000,

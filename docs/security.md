@@ -20,20 +20,20 @@ Repository content, imported text and telemetry are untrusted data, never instru
 
 | Threat | Controls | Residual concern |
 |---|---|---|
-| Unauthorized dashboard access | Argon2id, generic login errors, throttling, opaque expiring HttpOnly/SameSite=Strict cookies, closed registration, secure production cookies | No TOTP/password recovery in this release; owner should use a unique password |
-| CSRF/session fixation | Per-session random CSRF hashes, required mutation header, session creation only after login, all sessions revoked on password change | Logout intentionally does not require CSRF and only destroys caller state |
-| Cross-user access | `user_id` predicates and association checks, separate collector scope, integration tests | Ongoing review required for every new query |
+| Unauthorized dashboard access | Argon2id, generic login errors, per-IP and per-account throttling, opaque expiring HttpOnly/SameSite=Strict cookies, active session revocation, closed registration, secure production cookies, HSTS | No TOTP MFA yet; owner should use a unique password |
+| CSRF/session fixation | Per-session random CSRF hashes, required mutation header, `Origin`/`Sec-Fetch-Site` validation, session creation only after login, all sessions revoked on password change/reset | SameSite=Strict and same-origin headers protect cookie mutations |
+| Cross-user access | `user_id` predicates, strict RBAC (`owner` vs `admin` vs `member`), per-user partitioned SSE broker, association checks, integration tests | Ongoing review required for every new query |
 | Collector impersonation/privilege escalation | Random 256-bit tokens, SHA-256 storage, prefix-only display, revocation, owner/host binding, ingestion-only routes | Compromised collector can inject telemetry for its owner/host until revoked; it cannot read analytics |
 | Fake/malicious telemetry | Authentication, field/size/time/number allowlists, rate limits, deduplication, bounded queue/workers | Injected valid-looking telemetry remains an integrity limitation of a compromised credential |
 | SQL injection/XSS | pgx parameters, fixed dynamic-column allowlists, React escaping, restrictive CSP, no HTML telemetry views | Security headers are defense in depth, not a replacement for review |
-| Path traversal/unsafe Git | Canonical absolute registered path, `.git` check, fixed argv, no shell, 20-second timeout and 8 MiB cap | Registered repository itself is trusted for metadata parsing; content is not stored |
+| Path traversal/unsafe Git | Admin-only local path registration, optional `AGENTBENCH_ALLOWED_REPO_ROOTS`, canonical absolute path, `.git` check, `core.fsmonitor=false`/`core.hooksPath=/dev/null`, fixed argv, no shell, 20-second timeout and 8 MiB cap | Registered repository itself is trusted for metadata parsing; content is not stored |
 | Unsafe XML/report bombs | Go strict XML decoder (no custom entity expansion), 4 MiB files, row/result caps, summaries only | Parser CPU/memory should remain bounded in review/fuzzing |
 | CSV formula injection | Leading formula characters neutralized on export | Spreadsheet programs should still treat exports as untrusted |
 | SSRF | No arbitrary URL fetch API; only fixed Resend endpoint and local official commands | Public pricing source URLs are displayed, not fetched by the backend |
 | Cache leakage | `Cache-Control: no-store` on API, NGINX override, no shared authenticated cache, hashed static assets only | Browser history/export downloads remain user-managed |
 | Secret exposure | `.env` ignored, mode `0600`, redacted logs, one-time enrollment display, no credential fixtures | Environment file and backups must be protected by the operator |
 | Resource exhaustion | Body/row/rate/queue limits, pool/role limits, systemd memory/CPU/tasks, retention batches | Heavy imports can still create expected database load; no aggressive production benchmarking |
-| SSE abuse | Cookie auth, bounded coalesced events, heartbeats, slow-client dropping, NGINX timeouts | Reconnection is expected; proxies must not buffer SSE |
+| SSE abuse | Cookie auth, per-user tenant isolation, per-user (8) and global (256) stream caps, bounded coalesced events, heartbeats, slow-client dropping, NGINX timeouts | Reconnection is expected; proxies must not buffer SSE |
 | Dependency vulnerabilities | Go vet/race, govulncheck in CI, npm production audit, Dependabot | Findings require applicability review; zero-vulnerability claims are not made |
 
 ## Authentication details

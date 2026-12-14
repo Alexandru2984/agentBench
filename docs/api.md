@@ -13,13 +13,17 @@ Normal bodies are limited to 1 MiB, ingestion/OTLP to 4 MiB. Date ranges use `YY
 - `GET /auth/status` — closed-registration/bootstrap state.
 - `POST /auth/bootstrap` — first owner only; subsequent calls return 409.
 - `POST /auth/login` — creates an opaque cookie session and returns a CSRF token.
-- `POST /auth/logout` — destroys the current session.
+- `POST /auth/logout` — destroys the current session and closes active SSE streams.
 - `GET /auth/session` — current user.
+- `GET /auth/sessions` — lists active authenticated sessions with truncated IP prefixes (`/24` or `/48`).
+- `DELETE /auth/sessions/:id` — revokes an owned session.
+- `POST /auth/sessions/revoke-others` — revokes all other sessions for the current user.
 - `POST /auth/csrf` — rotates and returns a CSRF token.
 - `POST /auth/password` — changes password and revokes all sessions.
+- `POST /auth/password-reset/request`, `POST /auth/password-reset/confirm` — one-time password recovery.
 - `GET /auth/security-events` — current user's security history.
 
-Cookie-authenticated mutations require `X-CSRF-Token`. Login and bootstrap have IP rate limits.
+Cookie-authenticated mutations require `X-CSRF-Token` and pass same-origin (`Origin`/`Sec-Fetch-Site`) validation. Login, bootstrap and password reset enforce per-IP and per-account rate limits.
 
 ## Collector-only ingestion
 
@@ -42,11 +46,14 @@ All require a valid user cookie.
 - `GET /analytics/tokens?bucket=hour|day|week|month&...filters`
 - `GET /analytics/dimensions?dimension=model|provider|harness|project|host&...filters`
 - `GET /analytics/subscriptions?...filters`
-- `GET /sessions?page&page_size&q&sort&order&provider&model&harness&project&host&status`
-- `GET /sessions/:id`, `/sessions/:id/timeline`
-- `GET /live` — authenticated SSE with heartbeats and coalesced invalidations.
+- `GET /analytics/insights?...filters` — period-over-period deltas, 91-day calendar heatmap, 7×24 punchcard, tool/error breakdowns and factual highlights.
+- `GET /sessions?page&page_size&q&sort&order&from&to&starred&tag&provider&model&harness&project&host&status`
+- `GET /sessions/:id`, `/sessions/:id/timeline`, `PATCH /sessions/:id/annotation`
+- `GET /live` — per-user partitioned SSE (max 8 streams/user, 256 global) with heartbeats and coalesced invalidations.
 - `GET /resources?from&to&host`
 - `GET /export/usage.csv?...filters` — bounded to 100,000 aggregate rows and spreadsheet-safe.
+- `GET /export/report.json?...filters` — structured summary, model breakdown and daily series JSON export.
+- `GET/POST /saved-views`, `DELETE /saved-views/:id`
 
 ## Collectors, integrations and imports
 
@@ -55,7 +62,7 @@ All require a valid user cookie.
 - `GET /integrations`, `POST /integrations/opencode/collect`
 - `POST /imports` — multipart `file`, `source`, `preview`; maximum 4 MiB.
 - `GET /imports`
-- `POST /quality-reports` — bounded JUnit/LCOV/SARIF multipart summary.
+- `GET/POST /quality-reports`, `DELETE /quality-reports/:id` — bounded JUnit/LCOV/SARIF multipart summaries and history.
 
 The collector credential is returned only at enrollment. Raw imports are not retained.
 
@@ -64,8 +71,8 @@ The collector credential is returned only at enrollment. Raw imports are not ret
 - `GET/POST /projects`, `DELETE /projects/:id`
 - `POST /projects/:id/git-snapshot` — fixed read-only Git metadata for a registered path.
 - `GET /git-snapshots`
-- `GET/POST /benchmarks`
-- `GET/POST /benchmark-runs`, `PATCH /benchmark-runs/:id`
+- `GET/POST /benchmarks`, `DELETE /benchmarks/:id`
+- `GET/POST /benchmark-runs`, `PATCH/DELETE /benchmark-runs/:id`
 
 Benchmark APIs register metadata only; they never execute agents or arbitrary commands.
 
@@ -74,11 +81,12 @@ Benchmark APIs register metadata only; they never execute agents or arbitrary co
 - `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/:id`
 - `GET/POST /pricing`, `DELETE /pricing/:id`
 - `GET/POST /quotas`
-- `GET /notifications`, `POST /notifications/:id/read`
+- `GET/POST /budgets`, `PATCH/DELETE /budgets/:id` — daily/monthly token, cost and error guardrails with live status.
+- `GET /notifications`, `POST /notifications/:id/read`, `POST /notifications/read-all`
 - `GET/PATCH /settings`
 - `POST /retention/run`
 - `DELETE /data` — `scope`, optional `id`, and `confirmation=DELETE`.
-- `GET /admin/users`, `PATCH /admin/users/:id` — owner/admin only; self-lockout prevented.
+- `GET/POST /admin/users`, `PATCH /admin/users/:id` — owner/admin only; only owner can create users or manage administrator roles.
 
 ## Health
 
