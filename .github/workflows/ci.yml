@@ -28,7 +28,7 @@ jobs:
       AGENTBENCH_TEST_DATABASE_URL: postgres://agentbench:synthetic-ci-password@127.0.0.1:5432/agentbench_test?sslmode=disable
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -92,7 +92,7 @@ jobs:
       AGENTBENCH_E2E_DATABASE_URL: postgres://agentbench:synthetic-e2e-password@127.0.0.1:5432/agentbench_e2e?sslmode=disable
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -116,7 +116,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
