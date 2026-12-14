@@ -63,6 +63,7 @@ func (s *Server) createCollector(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, "enrollment_failed", "Unable to enroll collector")
 		return
 	}
+	_, _ = s.store.Pool.Exec(c.Request.Context(), `INSERT INTO security_events(user_id,event_type,detail) VALUES($1,'collector_enrolled',$2)`, identity.User.ID, id)
 	c.JSON(http.StatusCreated, gin.H{"id": id, "name": input.Name, "host_id": input.HostID, "credential": token, "credential_notice": "This scoped ingestion credential is shown once. It cannot read dashboards or analytics.", "ingest_url": s.cfg.PublicURL + "/api/v1/ingest/events"})
 }
 
@@ -93,11 +94,16 @@ func (s *Server) listCollectors(c *gin.Context) {
 }
 
 func (s *Server) revokeCollector(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Active collector not found")
+		return
+	}
 	result, err := s.store.Pool.Exec(c.Request.Context(), `UPDATE collectors SET enabled=false,revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`, c.Param("id"), currentIdentity(c).User.ID)
 	if err != nil || result.RowsAffected() == 0 {
 		respondError(c, http.StatusNotFound, "not_found", "Active collector not found")
 		return
 	}
+	_, _ = s.store.Pool.Exec(c.Request.Context(), `INSERT INTO security_events(user_id,event_type,detail) VALUES($1,'collector_revoked',$2)`, currentIdentity(c).User.ID, c.Param("id"))
 	c.Status(http.StatusNoContent)
 }
 

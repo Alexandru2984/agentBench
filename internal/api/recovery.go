@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -12,6 +13,10 @@ func (s *Server) requestPasswordReset(c *gin.Context) {
 	}
 	if err := decodeStrict(c, &input, 16<<10); err != nil {
 		respondError(c, http.StatusBadRequest, "validation_error", "A valid email is required")
+		return
+	}
+	if !s.limiter.allow("reset-account:"+normalizeEmail(input.Email), 3, 15*time.Minute) {
+		c.JSON(http.StatusAccepted, gin.H{"accepted": true, "message": "If the account exists and recovery email is configured, reset instructions will be sent."})
 		return
 	}
 	_, token, err := s.auth.CreatePasswordReset(c.Request.Context(), input.Email)
@@ -36,10 +41,12 @@ func (s *Server) confirmPasswordReset(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, "validation_error", "A token and a new password of at least 12 characters are required")
 		return
 	}
-	if err := s.auth.ResetPassword(c.Request.Context(), input.Token, input.NewPassword); err != nil {
+	userID, err := s.auth.ResetPasswordWithUser(c.Request.Context(), input.Token, input.NewPassword)
+	if err != nil {
 		respondError(c, http.StatusBadRequest, "invalid_or_expired_token", "The reset link is invalid or expired")
 		return
 	}
+	s.sse.disconnectUser(userID)
 	s.clearSessionCookie(c)
 	c.JSON(http.StatusOK, gin.H{"reset": true})
 }

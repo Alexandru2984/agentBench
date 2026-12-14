@@ -31,9 +31,13 @@ func (s *Server) createProject(c *gin.Context) {
 	identity := currentIdentity(c)
 	var repositoryPath any
 	if input.RepositoryPath != nil && *input.RepositoryPath != "" {
-		path, err := registeredRepository(*input.RepositoryPath)
+		if identity.User.Role != "owner" && identity.User.Role != "admin" {
+			respondError(c, http.StatusForbidden, "forbidden", "Only administrators can register local server repository paths")
+			return
+		}
+		path, err := registeredRepository(*input.RepositoryPath, s.cfg.AllowedRepoRoots)
 		if err != nil {
-			respondError(c, http.StatusBadRequest, "invalid_repository", "Repository path must be an existing Git work tree explicitly registered by you")
+			respondError(c, http.StatusBadRequest, "invalid_repository", "Repository path must be an allowed existing Git work tree explicitly registered by you")
 			return
 		}
 		repositoryPath = path
@@ -55,13 +59,19 @@ func (s *Server) createProject(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }
 
-func registeredRepository(input string) (string, error) {
-	if !filepath.IsAbs(input) || strings.ContainsRune(input, '\x00') {
+func registeredRepository(input string, allowedRoots []string) (string, error) {
+	if !filepath.IsAbs(input) || strings.ContainsRune(input, '\x00') || strings.HasPrefix(input, "-") {
 		return "", errors.New("absolute path required")
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Clean(input))
 	if err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(resolved, "-") {
+		return "", errors.New("invalid path")
+	}
+	if len(allowedRoots) > 0 && !pathWithinRoots(resolved, allowedRoots) {
+		return "", errors.New("repository path is outside allowed roots")
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() {
@@ -71,6 +81,23 @@ func registeredRepository(input string) (string, error) {
 		return "", errors.New("not a Git work tree")
 	}
 	return resolved, nil
+}
+
+func pathWithinRoots(target string, roots []string) bool {
+	for _, root := range roots {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		resolvedRoot, err := filepath.EvalSymlinks(filepath.Clean(root))
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(resolvedRoot, target)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) listProjects(c *gin.Context) {
@@ -97,6 +124,10 @@ func (s *Server) listProjects(c *gin.Context) {
 }
 
 func (s *Server) deleteProject(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Project not found")
+		return
+	}
 	result, err := s.store.Pool.Exec(c.Request.Context(), `DELETE FROM projects WHERE id=$1 AND user_id=$2`, c.Param("id"), currentIdentity(c).User.ID)
 	if err != nil || result.RowsAffected() == 0 {
 		respondError(c, http.StatusNotFound, "not_found", "Project not found")
@@ -112,8 +143,11 @@ type gitStats struct {
 
 func collectGitStats(ctx context.Context, repository string, from, to time.Time) (gitStats, error) {
 	var stats gitStats
-	command := exec.CommandContext(ctx, "git", "-c", "core.pager=cat", "-c", "diff.external=", "-C", repository, "log", "--no-ext-diff", "--no-textconv", "--max-count=10000", "--since="+from.UTC().Format(time.RFC3339), "--until="+to.UTC().Format(time.RFC3339), "--format=@COMMIT@%H", "--numstat")
-	command.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	if strings.HasPrefix(repository, "-") || !filepath.IsAbs(repository) {
+		return stats, errors.New("invalid repository path")
+	}
+	command := exec.CommandContext(ctx, "git", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", "-C", repository, "log", "--no-ext-diff", "--no-textconv", "--max-count=10000", "--since="+from.UTC().Format(time.RFC3339), "--until="+to.UTC().Format(time.RFC3339), "--format=@COMMIT@%H", "--numstat")
+	command.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=")
 	output, err := command.Output()
 	if err != nil {
 		return stats, errors.New("read-only Git log failed")
@@ -145,6 +179,10 @@ func collectGitStats(ctx context.Context, repository string, from, to time.Time)
 }
 
 func (s *Server) gitSnapshot(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Registered repository not found")
+		return
+	}
 	var input struct {
 		From time.Time `json:"from" binding:"required"`
 		To   time.Time `json:"to" binding:"required"`

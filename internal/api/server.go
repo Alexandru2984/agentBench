@@ -2,11 +2,15 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
 	pathpkg "path"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -18,24 +22,36 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var (
+	requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{8,64}$`)
+	uuidPattern      = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+)
+
+func isValidUUID(value string) bool {
+	return uuidPattern.MatchString(value)
+}
+
 type Server struct {
-	cfg      config.Config
-	store    *store.Store
-	auth     *auth.Service
-	logger   *slog.Logger
-	assets   fs.FS
-	limiter  *rateLimiter
-	ingest   chan ingestJob
-	sse      *liveBroker
-	notifier *notify.Service
-	shutdown context.CancelFunc
-	handler  http.Handler
+	cfg       config.Config
+	store     *store.Store
+	auth      *auth.Service
+	logger    *slog.Logger
+	assets    fs.FS
+	limiter   *rateLimiter
+	ingest    chan ingestJob
+	sse       *liveBroker
+	notifier  *notify.Service
+	workerCtx context.Context
+	shutdown  context.CancelFunc
+	closeOnce sync.Once
+	handler   http.Handler
 }
 
 func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets fs.FS) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom)}
+	workerCtx, cancel := context.WithCancel(context.Background())
+	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel}
 	router.Use(s.requestMiddleware())
 	router.SetTrustedProxies(cfg.TrustedProxies)
 	router.GET("/healthz", s.health)
@@ -43,17 +59,19 @@ func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets f
 	s.routes(router)
 	router.NoRoute(s.spa)
 	s.handler = router
-	s.shutdown = s.startWorkers()
+	s.startWorkers(workerCtx)
 	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
 
 func (s *Server) Close(ctx context.Context) {
-	if s.shutdown != nil {
-		s.shutdown()
-	}
-	close(s.ingest)
+	s.closeOnce.Do(func() {
+		if s.shutdown != nil {
+			s.shutdown()
+		}
+		s.sse.closeAll()
+	})
 }
 
 func (s *Server) BootstrapOwner(ctx context.Context, email, password string) (auth.User, bool, error) {
@@ -68,14 +86,14 @@ func (s *Server) routes(router *gin.Engine) {
 	v1.POST("/auth/login", s.loginRateLimit(), s.login)
 	v1.POST("/auth/password-reset/request", s.loginRateLimit(), s.requestPasswordReset)
 	v1.POST("/auth/password-reset/confirm", s.loginRateLimit(), s.confirmPasswordReset)
-	v1.POST("/auth/logout", s.requireAuth(), s.logout)
+	v1.POST("/auth/logout", s.requireAuth(), s.requireSameOrigin(), s.logout)
 	v1.GET("/auth/session", s.requireAuth(), s.session)
-	v1.POST("/auth/csrf", s.requireAuth(), s.rotateCSRF)
-	v1.POST("/auth/password", s.requireAuth(), s.requireCSRF(), s.changePassword)
+	v1.POST("/auth/csrf", s.requireAuth(), s.requireSameOrigin(), s.rotateCSRF)
+	v1.POST("/auth/password", s.requireAuth(), s.requireSameOrigin(), s.requireCSRF(), s.changePassword)
 	v1.GET("/auth/security-events", s.requireAuth(), s.securityEvents)
 
 	private := v1.Group("")
-	private.Use(s.requireAuth(), s.requireCSRF())
+	private.Use(s.requireAuth(), s.requireSameOrigin(), s.requireCSRF())
 	private.GET("/overview", s.overview)
 	private.GET("/analytics/tokens", s.tokenAnalytics)
 	private.GET("/analytics/dimensions", s.dimensionAnalytics)
@@ -160,7 +178,7 @@ func (s *Server) requestMiddleware() gin.HandlerFunc {
 			c.Request = c.Request.WithContext(ctx)
 		}
 		requestID := c.GetHeader("X-Request-ID")
-		if len(requestID) < 8 || len(requestID) > 64 || strings.ContainsAny(requestID, "\r\n") {
+		if !requestIDPattern.MatchString(requestID) {
 			requestID = randomID()
 		}
 		c.Set("requestID", requestID)
@@ -169,6 +187,11 @@ func (s *Server) requestMiddleware() gin.HandlerFunc {
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "no-referrer")
 		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+		c.Header("Cross-Origin-Opener-Policy", "same-origin")
+		c.Header("Cross-Origin-Resource-Policy", "same-origin")
+		if s.cfg.CookieSecure {
+			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
 		c.Next()
 		s.logger.Info("http request", "request_id", requestID, "method", c.Request.Method, "path", c.Request.URL.Path, "status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(), "client", c.ClientIP())
@@ -267,7 +290,11 @@ func mimeType(path string) string {
 }
 
 func randomID() string {
-	return time.Now().UTC().Format("20060102150405.000000000") + "-" + strings.ReplaceAll(time.Now().Format("000000"), " ", "")
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%x", time.Now().UTC().UnixNano())
+	}
+	return hex.EncodeToString(buf)
 }
 
 type rateEntry struct {

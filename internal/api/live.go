@@ -11,21 +11,32 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	maxSSEClientsPerUser = 8
+	maxSSEClientsTotal   = 256
+)
+
 type liveBroker struct {
 	mu      sync.Mutex
-	clients map[chan []byte]struct{}
+	clients map[string]map[chan []byte]struct{}
+	total   int
 }
 
-func newLiveBroker() *liveBroker { return &liveBroker{clients: make(map[chan []byte]struct{})} }
+func newLiveBroker() *liveBroker {
+	return &liveBroker{clients: make(map[string]map[chan []byte]struct{})}
+}
 
-func (b *liveBroker) publish(payload any) {
+func (b *liveBroker) publish(userID string, payload any) {
+	if userID == "" {
+		return
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for client := range b.clients {
+	for client := range b.clients[userID] {
 		select {
 		case client <- data:
 		default:
@@ -34,32 +45,76 @@ func (b *liveBroker) publish(payload any) {
 	}
 }
 
-func (b *liveBroker) subscribe() chan []byte {
-	client := make(chan []byte, 4)
+func (b *liveBroker) subscribe(userID string) (chan []byte, bool) {
 	b.mu.Lock()
-	b.clients[client] = struct{}{}
-	b.mu.Unlock()
-	return client
+	defer b.mu.Unlock()
+	if b.total >= maxSSEClientsTotal || len(b.clients[userID]) >= maxSSEClientsPerUser {
+		return nil, false
+	}
+	client := make(chan []byte, 4)
+	if b.clients[userID] == nil {
+		b.clients[userID] = make(map[chan []byte]struct{})
+	}
+	b.clients[userID][client] = struct{}{}
+	b.total++
+	return client, true
 }
 
-func (b *liveBroker) unsubscribe(client chan []byte) {
+func (b *liveBroker) unsubscribe(userID string, client chan []byte) {
 	b.mu.Lock()
-	delete(b.clients, client)
+	defer b.mu.Unlock()
+	userClients := b.clients[userID]
+	if _, exists := userClients[client]; !exists {
+		return
+	}
+	delete(userClients, client)
+	b.total--
+	if len(userClients) == 0 {
+		delete(b.clients, userID)
+	}
 	close(client)
-	b.mu.Unlock()
+}
+
+func (b *liveBroker) disconnectUser(userID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	userClients := b.clients[userID]
+	for client := range userClients {
+		close(client)
+		b.total--
+	}
+	delete(b.clients, userID)
+}
+
+func (b *liveBroker) closeAll() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for userID, userClients := range b.clients {
+		for client := range userClients {
+			close(client)
+		}
+		delete(b.clients, userID)
+	}
+	b.total = 0
 }
 
 func (s *Server) live(c *gin.Context) {
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("X-Accel-Buffering", "no")
-	client := s.sse.subscribe()
-	defer s.sse.unsubscribe(client)
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
 		respondError(c, http.StatusInternalServerError, "stream_unavailable", "Streaming is unavailable")
 		return
 	}
+	userID := currentIdentity(c).User.ID
+	client, allowed := s.sse.subscribe(userID)
+	if !allowed {
+		respondError(c, http.StatusTooManyRequests, "too_many_streams", "Too many concurrent live streams; close unused tabs or rely on polling fallback")
+		return
+	}
+	defer s.sse.unsubscribe(userID, client)
+
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
 	fmt.Fprint(c.Writer, ": connected\n\n")
 	flusher.Flush()
 	heartbeat := time.NewTicker(20 * time.Second)
@@ -82,5 +137,5 @@ func (s *Server) live(c *gin.Context) {
 }
 
 func (s *Server) publishChange(ctx context.Context, userID string) {
-	s.sse.publish(map[string]any{"type": "telemetry_changed", "user_id": userID, "observed_at": time.Now().UTC()})
+	s.sse.publish(userID, map[string]any{"type": "telemetry_changed", "observed_at": time.Now().UTC()})
 }

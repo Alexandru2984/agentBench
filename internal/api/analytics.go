@@ -305,6 +305,10 @@ func durationSeconds(started, ended, last *time.Time) *int64 {
 }
 
 func (s *Server) sessionDetail(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Session not found")
+		return
+	}
 	identity := currentIdentity(c)
 	row := s.store.Pool.QueryRow(c.Request.Context(), `SELECT s.id,s.external_id,s.harness,s.provider,s.model,s.status,s.started_at,s.ended_at,s.last_event_at,s.source,s.data_quality,p.alias,u.input_tokens,u.output_tokens,u.cache_read_tokens,u.cache_write_tokens,u.reasoning_tokens,u.total_tokens,u.requests,u.errors,u.harness_cost_micros FROM agent_sessions s LEFT JOIN projects p ON p.id=s.project_id LEFT JOIN LATERAL (SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(cache_read_tokens) cache_read_tokens,sum(cache_write_tokens) cache_write_tokens,sum(reasoning_tokens) reasoning_tokens,sum(total_tokens) total_tokens,sum(request_count) requests,count(error_category) errors,sum(harness_cost_micros) harness_cost_micros FROM usage_events e WHERE e.session_id=s.id) u ON true WHERE s.id=$1 AND s.user_id=$2`, c.Param("id"), identity.User.ID)
 	item, err := scanSession(row)
@@ -319,6 +323,10 @@ func (s *Server) sessionDetail(c *gin.Context) {
 }
 
 func (s *Server) sessionTimeline(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Session not found")
+		return
+	}
 	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT e.id,e.observed_at,e.collection_method,e.provider,e.model,e.input_tokens,e.output_tokens,e.cache_read_tokens,e.cache_write_tokens,e.reasoning_tokens,e.request_count,e.duration_ms,e.time_to_first_token_ms,e.tool_category,e.tool_duration_ms,e.error_category,e.retry_count,e.data_quality FROM usage_events e JOIN agent_sessions s ON s.id=e.session_id WHERE e.session_id=$1 AND s.user_id=$2 ORDER BY e.observed_at,e.id LIMIT 500`, c.Param("id"), currentIdentity(c).User.ID)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load timeline")

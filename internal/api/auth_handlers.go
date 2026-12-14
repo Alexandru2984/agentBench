@@ -26,7 +26,7 @@ func (s *Server) authStatus(c *gin.Context) {
 
 func (s *Server) bootstrap(c *gin.Context) {
 	var input credentialsInput
-	if err := c.ShouldBindJSON(&input); err != nil || len(input.Password) < 12 {
+	if err := decodeStrict(c, &input, 16<<10); err != nil || len(input.Password) < 12 {
 		respondError(c, http.StatusBadRequest, "validation_error", "A valid email and a password of at least 12 characters are required")
 		return
 	}
@@ -50,8 +50,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 
 func (s *Server) login(c *gin.Context) {
 	var input credentialsInput
-	if err := c.ShouldBindJSON(&input); err != nil {
+	if err := decodeStrict(c, &input, 16<<10); err != nil {
 		respondError(c, http.StatusBadRequest, "validation_error", "A valid email and password are required")
+		return
+	}
+	if !s.limiter.allow("login-account:"+normalizeEmail(input.Email), 10, 10*time.Minute) {
+		respondError(c, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts for this account; try again later")
 		return
 	}
 	identity, token, err := s.auth.Login(c.Request.Context(), input.Email, input.Password)
@@ -83,8 +87,8 @@ func (s *Server) clearSessionCookie(c *gin.Context) {
 
 func (s *Server) logout(c *gin.Context) {
 	identity := currentIdentity(c)
-	// Logout is safe to accept without CSRF; it only destroys the caller's session.
 	_ = s.auth.Logout(c.Request.Context(), identity.SessionID)
+	s.sse.disconnectUser(identity.User.ID)
 	s.clearSessionCookie(c)
 	c.Status(http.StatusNoContent)
 }
@@ -108,7 +112,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		CurrentPassword string `json:"current_password" binding:"required,max=1024"`
 		NewPassword     string `json:"new_password" binding:"required,min=12,max=1024"`
 	}
-	if err := c.ShouldBindJSON(&input); err != nil {
+	if err := decodeStrict(c, &input, 16<<10); err != nil {
 		respondError(c, http.StatusBadRequest, "validation_error", "Current password and a new password of at least 12 characters are required")
 		return
 	}
@@ -120,6 +124,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, "password_change_failed", "Unable to change password")
 		return
 	}
+	s.sse.disconnectUser(currentIdentity(c).User.ID)
 	s.clearSessionCookie(c)
 	c.JSON(http.StatusOK, gin.H{"changed": true})
 }

@@ -84,6 +84,10 @@ func (s *Server) resources(c *gin.Context) {
 	args := []any{currentIdentity(c).User.ID, rangeValue.From, rangeValue.To}
 	hostFilter := ""
 	if host := c.Query("host"); host != "" {
+		if !isValidUUID(host) {
+			respondError(c, http.StatusBadRequest, "validation_error", "Invalid host identifier")
+			return
+		}
 		args = append(args, host)
 		hostFilter = " AND host_id=$4"
 	}

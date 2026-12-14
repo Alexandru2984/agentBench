@@ -25,6 +25,7 @@ type Config struct {
 	ResendAPIKey           string
 	EmailFrom              string
 	OpenCodeGoAPIKey       string
+	AllowedRepoRoots       []string
 	MaxDBConnections       int32
 	RequestTimeout         time.Duration
 }
@@ -45,6 +46,7 @@ func Load() (Config, error) {
 		ResendAPIKey:           os.Getenv("AGENTBENCH_RESEND_API_KEY"),
 		EmailFrom:              os.Getenv("AGENTBENCH_EMAIL_FROM"),
 		OpenCodeGoAPIKey:       os.Getenv("AGENTBENCH_OPENCODE_GO_API_KEY"),
+		AllowedRepoRoots:       split(os.Getenv("AGENTBENCH_ALLOWED_REPO_ROOTS")),
 		MaxDBConnections:       32,
 		RequestTimeout:         10 * time.Second,
 	}

@@ -115,6 +115,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (Identity, 
 		return Identity{}, "", err
 	}
 	if !active || !VerifyPassword(hash, password) {
+		_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'login_failed')`, user.ID)
 		return Identity{}, "", ErrInvalidCredentials
 	}
 	return s.createSession(ctx, user)

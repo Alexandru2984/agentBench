@@ -99,6 +99,10 @@ func (s *Server) createBenchmarkRun(c *gin.Context) {
 }
 
 func (s *Server) updateBenchmarkRun(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Benchmark run not found")
+		return
+	}
 	var input struct {
 		Status             string     `json:"status" binding:"required,oneof=registered running completed failed cancelled"`
 		StartedAt          *time.Time `json:"started_at"`
@@ -124,6 +128,10 @@ func (s *Server) listBenchmarkRuns(c *gin.Context) {
 	args := []any{currentIdentity(c).User.ID}
 	filter := ""
 	if id := c.Query("benchmark_id"); id != "" {
+		if !isValidUUID(id) {
+			respondError(c, http.StatusBadRequest, "validation_error", "Invalid benchmark identifier")
+			return
+		}
 		args = append(args, id)
 		filter = " AND r.benchmark_id=$2"
 	}

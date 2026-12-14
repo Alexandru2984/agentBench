@@ -29,6 +29,10 @@ func (s *Server) listNotifications(c *gin.Context) {
 }
 
 func (s *Server) markNotificationRead(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Notification not found")
+		return
+	}
 	result, err := s.store.Pool.Exec(c.Request.Context(), `UPDATE notifications SET read_at=now() WHERE id=$1 AND user_id=$2`, c.Param("id"), currentIdentity(c).User.ID)
 	if err != nil || result.RowsAffected() == 0 {
 		respondError(c, http.StatusNotFound, "not_found", "Notification not found")
@@ -151,6 +155,10 @@ func (s *Server) deleteData(c *gin.Context) {
 	var err error
 	switch input.Scope {
 	case "project", "host":
+		if !isValidUUID(input.ID) {
+			respondError(c, http.StatusBadRequest, "validation_error", "A valid UUID identifier is required for project or host deletion")
+			return
+		}
 		table := "projects"
 		column := "project_id"
 		if input.Scope == "host" {
@@ -236,6 +244,11 @@ func (s *Server) listUsers(c *gin.Context) {
 }
 
 func (s *Server) updateUser(c *gin.Context) {
+	targetID := c.Param("id")
+	if !isValidUUID(targetID) {
+		respondError(c, http.StatusNotFound, "not_found", "User not found")
+		return
+	}
 	var input struct {
 		Role   string `json:"role" binding:"required,oneof=owner admin member"`
 		Active bool   `json:"active"`
@@ -246,7 +259,7 @@ func (s *Server) updateUser(c *gin.Context) {
 	}
 	identity := currentIdentity(c)
 	var targetRole string
-	if err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT role FROM users WHERE id=$1`, c.Param("id")).Scan(&targetRole); err != nil {
+	if err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT role FROM users WHERE id=$1`, targetID).Scan(&targetRole); err != nil {
 		respondError(c, http.StatusNotFound, "not_found", "User not found")
 		return
 	}
@@ -254,17 +267,25 @@ func (s *Server) updateUser(c *gin.Context) {
 		respondError(c, http.StatusConflict, "owner_lockout_prevented", "The owner account cannot be demoted or disabled")
 		return
 	}
-	if c.Param("id") == identity.User.ID && (!input.Active || input.Role != identity.User.Role) {
+	if targetID == identity.User.ID && (!input.Active || input.Role != identity.User.Role) {
 		respondError(c, http.StatusConflict, "self_lockout_prevented", "You cannot remove your own access or current role")
 		return
 	}
-	result, err := s.store.Pool.Exec(c.Request.Context(), `UPDATE users SET role=$1,active=$2,updated_at=now() WHERE id=$3`, input.Role, input.Active, c.Param("id"))
+	if identity.User.Role != "owner" {
+		if input.Role == "owner" || input.Role == "admin" || targetRole == "admin" || targetRole == "owner" {
+			respondError(c, http.StatusForbidden, "forbidden", "Only the owner can assign or modify administrator roles")
+			return
+		}
+	}
+	result, err := s.store.Pool.Exec(c.Request.Context(), `UPDATE users SET role=$1,active=$2,updated_at=now() WHERE id=$3`, input.Role, input.Active, targetID)
 	if err != nil || result.RowsAffected() == 0 {
 		respondError(c, http.StatusNotFound, "not_found", "User not found")
 		return
 	}
 	if !input.Active {
-		_, _ = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM auth_sessions WHERE user_id=$1`, c.Param("id"))
+		_, _ = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM auth_sessions WHERE user_id=$1`, targetID)
+		s.sse.disconnectUser(targetID)
 	}
+	_, _ = s.store.Pool.Exec(c.Request.Context(), `INSERT INTO security_events(user_id,event_type,detail) VALUES($1,'admin_user_updated',$2)`, identity.User.ID, fmt.Sprintf("target=%s role=%s active=%t", targetID, input.Role, input.Active))
 	c.JSON(http.StatusOK, gin.H{"updated": true})
 }

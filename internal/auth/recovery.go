@@ -29,41 +29,50 @@ func (s *Service) CreatePasswordReset(ctx context.Context, email string) (string
 	if _, err := s.db.Exec(ctx, `INSERT INTO password_resets(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '30 minutes')`, userID, hash[:]); err != nil {
 		return "", "", err
 	}
+	_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'password_reset_requested')`, userID)
 	return userID, token, nil
 }
 
 func (s *Service) ResetPassword(ctx context.Context, token, newPassword string) error {
+	_, err := s.ResetPasswordWithUser(ctx, token, newPassword)
+	return err
+}
+
+func (s *Service) ResetPasswordWithUser(ctx context.Context, token, newPassword string) (string, error) {
 	if len(token) < 32 || len(token) > 128 {
-		return ErrInvalidCredentials
+		return "", ErrInvalidCredentials
 	}
 	newHash, err := HashPassword(newPassword)
 	if err != nil {
-		return err
+		return "", err
 	}
 	tokenHash := sha256.Sum256([]byte(token))
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var userID string
 	if err := tx.QueryRow(ctx, `SELECT user_id FROM password_resets WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE`, tokenHash[:]).Scan(&userID); err != nil {
-		return ErrInvalidCredentials
+		return "", ErrInvalidCredentials
 	}
 	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash=$1,updated_at=now() WHERE id=$2`, newHash, userID); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE password_resets SET used_at=now() WHERE token_hash=$1`, tokenHash[:]); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id=$1`, userID); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id=$1`, userID); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'password_reset_completed')`, userID); err != nil {
-		return err
+		return "", err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return userID, nil
 }

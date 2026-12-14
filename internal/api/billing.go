@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -80,6 +81,10 @@ func (s *Server) listSubscriptions(c *gin.Context) {
 }
 
 func (s *Server) updateSubscription(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Subscription not found")
+		return
+	}
 	var input subscriptionInput
 	if err := decodeStrict(c, &input, 64<<10); err != nil || !validCurrency(input.Currency) {
 		respondError(c, http.StatusBadRequest, "validation_error", "Invalid subscription fields")
@@ -108,6 +113,10 @@ func (s *Server) updateSubscription(c *gin.Context) {
 }
 
 func (s *Server) deleteSubscription(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Subscription not found")
+		return
+	}
 	result, err := s.store.Pool.Exec(c.Request.Context(), `DELETE FROM subscriptions WHERE id=$1 AND user_id=$2`, c.Param("id"), currentIdentity(c).User.ID)
 	if err != nil || result.RowsAffected() == 0 {
 		respondError(c, http.StatusNotFound, "not_found", "Subscription not found")
@@ -131,8 +140,8 @@ type pricingInput struct {
 
 func (s *Server) createPricing(c *gin.Context) {
 	var input pricingInput
-	if err := decodeStrict(c, &input, 64<<10); err != nil || !validCurrency(input.Currency) || !strings.EqualFold(input.Currency, "USD") {
-		respondError(c, http.StatusBadRequest, "validation_error", "Invalid pricing fields; API-equivalent rates currently require USD")
+	if err := decodeStrict(c, &input, 64<<10); err != nil || !validCurrency(input.Currency) || !strings.EqualFold(input.Currency, "USD") || !validHTTPURL(input.SourceURL) {
+		respondError(c, http.StatusBadRequest, "validation_error", "Invalid pricing fields; API-equivalent rates currently require USD and HTTP(S) source URLs")
 		return
 	}
 	effective, err := time.Parse("2006-01-02", input.EffectiveFrom)
@@ -169,6 +178,10 @@ func (s *Server) listPricing(c *gin.Context) {
 }
 
 func (s *Server) deletePricing(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Pricing rate not found")
+		return
+	}
 	result, err := s.store.Pool.Exec(c.Request.Context(), `DELETE FROM pricing_rates WHERE id=$1 AND user_id=$2`, c.Param("id"), currentIdentity(c).User.ID)
 	if err != nil || result.RowsAffected() == 0 {
 		respondError(c, http.StatusNotFound, "not_found", "Pricing rate not found")
@@ -299,6 +312,20 @@ func (s *Server) calculateAPICost(c *gin.Context, filters string, args []any) (*
 		return nil, priced, unpriced, rows.Err()
 	}
 	return &total, priced, unpriced, rows.Err()
+}
+
+func validHTTPURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
 }
 
 func validCurrency(value string) bool {

@@ -14,6 +14,7 @@ import (
 	"github.com/Alexandru2984/agentbench/internal/auth"
 	"github.com/Alexandru2984/agentbench/internal/telemetry"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -31,18 +32,14 @@ type ingestResult struct {
 	err        error
 }
 
-func (s *Server) startWorkers() context.CancelFunc {
-	ctx, cancel := context.WithCancel(context.Background())
+func (s *Server) startWorkers(ctx context.Context) {
 	for worker := 0; worker < 2; worker++ {
 		go func() {
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case job, ok := <-s.ingest:
-					if !ok {
-						return
-					}
+				case job := <-s.ingest:
 					result := s.persistEvents(ctx, job.identity, job.events)
 					select {
 					case job.done <- result:
@@ -65,7 +62,6 @@ func (s *Server) startWorkers() context.CancelFunc {
 			}
 		}
 	}()
-	return cancel
 }
 
 func decodeStrict(c *gin.Context, destination any, maximum int64) error {
@@ -79,6 +75,11 @@ func decodeStrict(c *gin.Context, destination any, maximum int64) error {
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return errors.New("only one JSON value is allowed")
+	}
+	if binding.Validator != nil {
+		if err := binding.Validator.ValidateStruct(destination); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -108,8 +109,15 @@ func (s *Server) ingestEvents(c *gin.Context) {
 		valid = append(valid, input.Events[i])
 	}
 	if len(valid) > 0 {
+		if s.workerCtx.Err() != nil {
+			respondError(c, http.StatusServiceUnavailable, "server_shutting_down", "Server is shutting down; retry shortly")
+			return
+		}
 		job := ingestJob{identity: currentIdentity(c), events: valid, done: make(chan ingestResult, 1)}
 		select {
+		case <-s.workerCtx.Done():
+			respondError(c, http.StatusServiceUnavailable, "server_shutting_down", "Server is shutting down; retry shortly")
+			return
 		case s.ingest <- job:
 		case <-c.Request.Context().Done():
 			return
@@ -120,6 +128,9 @@ func (s *Server) ingestEvents(c *gin.Context) {
 		select {
 		case persisted := <-job.done:
 			result.Accepted, result.Duplicates, result.err = persisted.Accepted, persisted.Duplicates, persisted.err
+		case <-s.workerCtx.Done():
+			respondError(c, http.StatusServiceUnavailable, "server_shutting_down", "Server is shutting down; retry with the same event identifiers")
+			return
 		case <-c.Request.Context().Done():
 			return
 		case <-time.After(8 * time.Second):
