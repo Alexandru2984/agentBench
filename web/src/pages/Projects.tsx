@@ -2,11 +2,11 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { GitBranch, Plus, Trash2, Upload } from 'lucide-react'
 import { api, deleteRequest, jsonBody } from '../lib/api'
-import { formatDate, formatNumber } from '../lib/format'
+import { formatDate, formatNumber, percent } from '../lib/format'
 import { useFilterQuery } from '../components/Layout'
 import { AnalyticsChart } from '../components/Chart'
 import { Badge, Button, Card, DataTable, Dialog, EmptyState, ErrorState, Field, LoadingState, MetricCard, Notice, PageHeader } from '../components/ui'
-import type { Project } from '../lib/types'
+import type { Project, QualityReportItem } from '../lib/types'
 
 interface GitSnapshot { id: number; project_id: string; project: string; observed_at: string; from: string; to: string; commits: number; files_changed: number; lines_added: number; lines_removed: number; attribution: string }
 export function ProjectsPage() {
@@ -39,8 +39,125 @@ export function ResourcesPage() {
 }
 
 export function QualityPage() {
-  const client = useQueryClient(); const { data: projects } = useQuery({ queryKey: ['projects'], queryFn: () => api<{ items: Project[] }>('/projects') })
-  const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false)
-  const submit = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const formElement = event.currentTarget; setBusy(true); setMessage(''); const form = new FormData(formElement); const observedAt = String(form.get('observed_at') ?? ''); if (observedAt) form.set('observed_at', new Date(observedAt).toISOString()); else form.delete('observed_at'); try { const result = await api<{ tests_total: number | null; findings: number | null; coverage_basis_points: number | null }>('/quality-reports', { method: 'POST', body: form }); setMessage(`Summary imported: ${result.tests_total ?? '—'} tests, ${result.findings ?? '—'} findings, ${result.coverage_basis_points == null ? '—' : result.coverage_basis_points / 100 + '%'} coverage.`); formElement.reset(); void client.invalidateQueries() } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Import failed') } finally { setBusy(false) } }
-  return <><PageHeader eyebrow="ENGINEERING OUTCOMES" title="Quality report imports" description="Import bounded JUnit XML, LCOV or SARIF summaries. Source snippets, paths and diagnostics are discarded at the boundary." /><div className="dashboard-grid"><Card title="Import report"><form className="form-grid" onSubmit={submit}><Field label="Report type"><select name="report_type"><option value="junit">JUnit XML</option><option value="lcov">LCOV coverage</option><option value="sarif">SARIF findings summary</option></select></Field><Field label="Report file"><input name="file" type="file" accept=".xml,.info,.lcov,.sarif,.json" required /></Field><Field label="Project (optional)"><select name="project_id"><option value="">Unassociated</option>{projects?.items.map((project) => <option key={project.id} value={project.id}>{project.alias}</option>)}</select></Field><Field label="Observed at (optional)"><input name="observed_at" type="datetime-local" /></Field><Button type="submit" disabled={busy}><Upload size={15} />{busy ? 'Importing…' : 'Import summary'}</Button>{message && <Notice>{message}</Notice>}</form></Card><Card title="Interpretation safeguards"><Notice>Passing tests do not prove complete correctness. Static-analysis findings do not establish overall software quality.</Notice><Notice>More lines, commits or tokens do not necessarily mean better engineering. Use independent outcome measures and explicit benchmark acceptance criteria.</Notice></Card></div></>
+  const client = useQueryClient()
+  const { data: projects } = useQuery({ queryKey: ['projects'], queryFn: () => api<{ items: Project[] }>('/projects') })
+  const { data: reports, isLoading: loadingReports } = useQuery({ queryKey: ['quality-reports'], queryFn: () => api<{ items: QualityReportItem[] }>('/quality-reports') })
+  const removeReport = useMutation({
+    mutationFn: (id: string) => api(`/quality-reports/${id}`, deleteRequest),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['quality-reports'] }),
+  })
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const formElement = event.currentTarget
+    setBusy(true)
+    setMessage('')
+    const form = new FormData(formElement)
+    const observedAt = String(form.get('observed_at') ?? '')
+    if (observedAt) form.set('observed_at', new Date(observedAt).toISOString())
+    else form.delete('observed_at')
+    try {
+      const result = await api<{ tests_total: number | null; findings: number | null; coverage_basis_points: number | null }>('/quality-reports', { method: 'POST', body: form })
+      setMessage(`Summary imported: ${result.tests_total ?? '—'} tests, ${result.findings ?? '—'} findings, ${result.coverage_basis_points == null ? '—' : result.coverage_basis_points / 100 + '%'} coverage.`)
+      formElement.reset()
+      void client.invalidateQueries()
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'Import failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const history = reports?.items ?? []
+  const trendItems = [...history].slice(0, 20).reverse()
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="ENGINEERING OUTCOMES"
+        title="Quality report imports"
+        description="Import bounded JUnit XML, LCOV or SARIF summaries. Source snippets, paths and diagnostics are discarded at the boundary."
+      />
+      <div className="dashboard-grid">
+        <Card title="Import report">
+          <form className="form-grid" onSubmit={submit}>
+            <Field label="Report type">
+              <select name="report_type">
+                <option value="junit">JUnit XML</option>
+                <option value="lcov">LCOV coverage</option>
+                <option value="sarif">SARIF findings summary</option>
+              </select>
+            </Field>
+            <Field label="Report file">
+              <input name="file" type="file" accept=".xml,.info,.lcov,.sarif,.json" required />
+            </Field>
+            <Field label="Project (optional)">
+              <select name="project_id">
+                <option value="">Unassociated</option>
+                {projects?.items.map((project) => <option key={project.id} value={project.id}>{project.alias}</option>)}
+              </select>
+            </Field>
+            <Field label="Observed at (optional)">
+              <input name="observed_at" type="datetime-local" />
+            </Field>
+            <Button type="submit" disabled={busy}><Upload size={15} />{busy ? 'Importing…' : 'Import summary'}</Button>
+            {message && <Notice>{message}</Notice>}
+          </form>
+        </Card>
+        <Card className="span-2" title="Quality summary trend">
+          {trendItems.length ? (
+            <AnalyticsChart
+              title="Pass rate and coverage (%)"
+              labels={trendItems.map((item) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(item.observed_at)))}
+              series={[
+                { name: 'Test pass %', data: trendItems.map((i) => (i.pass_rate == null ? null : Number((i.pass_rate * 100).toFixed(1)))), color: '#44d7b6' },
+                { name: 'Coverage %', data: trendItems.map((i) => (i.coverage_basis_points == null ? null : Number((i.coverage_basis_points / 100).toFixed(1)))), color: '#73a6ff' },
+              ]}
+              valueFormatter={(v) => `${v.toFixed(1)}%`}
+              height={240}
+            />
+          ) : (
+            <EmptyState title="No quality summaries yet" body="Import a JUnit, LCOV or SARIF file to track pass rates, coverage and static-analysis findings over time." />
+          )}
+        </Card>
+      </div>
+
+      <Card title="Imported quality history">
+        {loadingReports ? (
+          <LoadingState />
+        ) : !history.length ? (
+          <div className="empty-inline">No reports recorded yet.</div>
+        ) : (
+          <DataTable caption="Quality report history" headers={['Observed', 'Type', 'Project', 'Tests (pass/total)', 'Coverage', 'Findings', 'Actions']}>
+            {history.map((item) => (
+              <tr key={item.id}>
+                <td data-label="Observed">{formatDate(item.observed_at)}</td>
+                <td data-label="Type"><Badge tone="info">{item.report_type.toUpperCase()}</Badge></td>
+                <td data-label="Project">{item.project ?? 'Unassociated'}</td>
+                <td data-label="Tests">
+                  {item.tests_total == null ? '—' : `${formatNumber(item.tests_passed)} / ${formatNumber(item.tests_total)} (${percent(item.pass_rate)})`}
+                </td>
+                <td data-label="Coverage">{item.coverage_basis_points == null ? '—' : `${(item.coverage_basis_points / 100).toFixed(2)}%`}</td>
+                <td data-label="Findings">{formatNumber(item.findings)}</td>
+                <td data-label="Actions">
+                  <Button size="sm" variant="ghost" aria-label="Delete quality report" onClick={() => removeReport.mutate(item.id)}>
+                    <Trash2 size={14} />
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </DataTable>
+        )}
+      </Card>
+
+      <div className="dashboard-grid">
+        <Card className="span-2" title="Interpretation safeguards">
+          <Notice>Passing tests do not prove complete correctness. Static-analysis findings do not establish overall software quality.</Notice>
+          <Notice>More lines, commits or tokens do not necessarily mean better engineering. Use independent outcome measures and explicit benchmark acceptance criteria.</Notice>
+        </Card>
+      </div>
+    </>
+  )
 }
