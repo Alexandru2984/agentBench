@@ -224,7 +224,9 @@ func TestBudgetsInsightsAnnotationsSavedViewsAndSessions(t *testing.T) {
 	jarA, _ := cookiejar.New(nil)
 	adminClient := &testClient{t: t, client: &http.Client{Jar: jarA}}
 	resp = adminClient.do(httpServer.URL, http.MethodPost, "/api/v1/auth/login", map[string]any{"email": "newadmin@example.test", "password": "brand-new-admin-password"}, false)
-	var loginRes struct{ CSRF string `json:"csrf_token"` }
+	var loginRes struct {
+		CSRF string `json:"csrf_token"`
+	}
 	decodeResponse(t, resp, &loginRes)
 	adminClient.csrf = loginRes.CSRF
 	resp = adminClient.do(httpServer.URL, http.MethodPost, "/api/v1/admin/users", map[string]any{

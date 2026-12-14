@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	tagPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
-	allowedSavedRoutes  = map[string]bool{"/": true, "/live": true, "/sessions": true, "/analytics/tokens": true, "/analytics/models": true, "/projects": true, "/resources": true, "/subscriptions": true, "/budgets": true}
+	tagPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
+	allowedSavedRoutes = map[string]bool{"/": true, "/live": true, "/sessions": true, "/analytics/tokens": true, "/analytics/models": true, "/projects": true, "/resources": true, "/subscriptions": true, "/budgets": true}
 )
 
 func (s *Server) updateSessionAnnotation(c *gin.Context) {
