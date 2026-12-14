@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <defs>
+    <radialGradient id="g1" cx="80%" cy="15%" r="55%">
+      <stop offset="0%" stop-color="#44d7b6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0b1017" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="15%" cy="85%" r="50%">
+      <stop offset="0%" stop-color="#73a6ff" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0b1017" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#0b1017"/>
+  <rect width="1200" height="630" fill="url(#g1)"/>
+  <rect width="1200" height="630" fill="url(#g2)"/>
+  <rect x="64" y="64" width="1072" height="502" rx="20" fill="#111923" stroke="#25303d" stroke-width="2"/>
+  <rect x="112" y="112" width="44" height="44" rx="9" fill="#143632" stroke="#44d7b6" stroke-opacity="0.5"/>
+  <rect x="122" y="132" width="6" height="14" rx="1.5" fill="#44d7b6"/>
+  <rect x="131" y="121" width="6" height="25" rx="1.5" fill="#44d7b6"/>
+  <rect x="140" y="126" width="6" height="20" rx="1.5" fill="#44d7b6"/>
+  <text x="174" y="143" fill="#e4eaf1" font-family="Inter, system-ui, sans-serif" font-size="30" font-weight="700">Agent<tspan fill="#44d7b6">Bench</tspan></text>
+  <text x="112" y="218" fill="#44d7b6" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700" letter-spacing="2.4">SELF-HOSTED AI AGENT OBSERVABILITY</text>
+  <text x="112" y="294" fill="#e4eaf1" font-family="Inter, system-ui, sans-serif" font-size="56" font-weight="700">Your agents are busy.</text>
+  <text x="112" y="360" fill="#44d7b6" font-family="Inter, system-ui, sans-serif" font-size="56" font-weight="700">Know what they're doing.</text>
+  <text x="112" y="424" fill="#94a2b2" font-family="Inter, system-ui, sans-serif" font-size="24">Tokens, sessions, heatmaps, guardrails, local resources &amp; benchmarks</text>
+  <text x="112" y="458" fill="#94a2b2" font-family="Inter, system-ui, sans-serif" font-size="24">with strict allowlisted metadata — zero prompts or credentials stored.</text>
+  <rect x="112" y="492" width="176" height="36" rx="18" fill="#143632" stroke="#44d7b6" stroke-opacity="0.4"/>
+  <text x="136" y="516" fill="#44d7b6" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="600">PostgreSQL · Go</text>
+  <rect x="304" y="492" width="212" height="36" rx="18" fill="#151f2b" stroke="#334151"/>
+  <text x="328" y="516" fill="#d8e5f2" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="600">OpenCode · OTLP</text>
+  <rect x="532" y="492" width="204" height="36" rx="18" fill="#151f2b" stroke="#334151"/>
+  <text x="558" y="516" fill="#d8e5f2" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="600">Privacy-First UI</text>
+</svg>

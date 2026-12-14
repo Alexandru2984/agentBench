@@ -1,0 +1,19 @@
+{
+  "name": "AgentBench — AI Agent Observability",
+  "short_name": "AgentBench",
+  "description": "Self-hosted, privacy-first observability, analytics, budget guardrails and benchmarking for AI coding agents.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1017",
+  "theme_color": "#0b1017",
+  "categories": ["developer", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
