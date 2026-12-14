@@ -89,9 +89,10 @@ func (s *Server) importFile(c *gin.Context) {
 				Events []telemetry.Event `json:"events"`
 			}
 			decoder := json.NewDecoder(bytes.NewReader(body))
+			decoder.DisallowUnknownFields()
 			decoder.UseNumber()
 			if err := decoder.Decode(&batch); err != nil {
-				respondError(c, http.StatusBadRequest, "invalid_import", "Expected a canonical events JSON object")
+				respondError(c, http.StatusBadRequest, "invalid_import", "Expected a canonical events JSON object without unknown fields")
 				return
 			}
 			events = batch.Events
@@ -103,12 +104,19 @@ func (s *Server) importFile(c *gin.Context) {
 			scanner := bufio.NewScanner(bytes.NewReader(body))
 			scanner.Buffer(make([]byte, 4096), 128<<10)
 			for scanner.Scan() {
+				line := bytes.TrimSpace(scanner.Bytes())
+				if len(line) == 0 {
+					continue
+				}
 				if len(events) >= telemetry.MaxBatchSize {
 					respondError(c, http.StatusBadRequest, "invalid_import", "Canonical JSONL imports are limited to 100 events")
 					return
 				}
 				var event telemetry.Event
-				if json.Unmarshal(scanner.Bytes(), &event) == nil {
+				dec := json.NewDecoder(bytes.NewReader(line))
+				dec.DisallowUnknownFields()
+				dec.UseNumber()
+				if dec.Decode(&event) == nil {
 					events = append(events, event)
 				} else {
 					rejected++
@@ -196,17 +204,20 @@ func parseUsageCSV(reader io.Reader) ([]telemetry.Event, int, error) {
 			continue
 		}
 		event := telemetry.Event{ObservedAt: observed, Source: get("source"), SourceVersion: get("source_version"), CollectionMethod: "csv_import", ExternalEventID: get("external_event_id"), ExternalSessionID: get("external_session_id"), ProjectExternalID: get("project_external_id"), Harness: get("harness"), Provider: get("provider"), Model: get("model"), ToolCategory: get("tool_category"), DataQuality: telemetry.Manual}
+		rowInvalid := false
 		for name, target := range map[string]**int64{"input_tokens": &event.InputTokens, "output_tokens": &event.OutputTokens, "cache_read_tokens": &event.CacheReadTokens, "cache_write_tokens": &event.CacheWriteTokens, "reasoning_tokens": &event.ReasoningTokens, "request_count": &event.RequestCount, "duration_ms": &event.DurationMS} {
-			if value := get(name); value != "" {
+			if value := strings.TrimSpace(get(name)); value != "" {
 				number, err := strconv.ParseInt(value, 10, 64)
-				if err != nil {
-					rejected++
-					number = -1
+				if err != nil || number < 0 {
+					rowInvalid = true
+					break
 				}
-				if number >= 0 {
-					*target = &number
-				}
+				*target = &number
 			}
+		}
+		if rowInvalid {
+			rejected++
+			continue
 		}
 		if event.Normalize(time.Now()) != nil {
 			rejected++

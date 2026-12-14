@@ -103,12 +103,14 @@ func (s *Server) runRetention(c *gin.Context) {
 
 func (s *Server) applyRetention(ctx context.Context, userID string) (map[string]any, error) {
 	var resourceDays, eventDays, aggregateDays int
-	if err := s.store.Pool.QueryRow(ctx, `SELECT retention_resource_days,retention_event_days,retention_aggregate_days FROM settings WHERE user_id=$1`, userID).Scan(&resourceDays, &eventDays, &aggregateDays); err != nil {
+	var tz string
+	if err := s.store.Pool.QueryRow(ctx, `SELECT s.retention_resource_days,s.retention_event_days,s.retention_aggregate_days,u.timezone FROM settings s JOIN users u ON u.id=s.user_id WHERE s.user_id=$1`, userID).Scan(&resourceDays, &eventDays, &aggregateDays, &tz); err != nil {
 		return nil, err
 	}
+	zone := userTimezone(tz)
 	result := map[string]any{"resource_deleted": 0, "events_deleted": 0, "aggregates_deleted": 0, "batch_limit": 5000}
 	// Aggregate detailed events before expiring them. Unknown values remain NULL.
-	_, err := s.store.Pool.Exec(ctx, `INSERT INTO daily_usage(user_id,day,host_id,project_id,harness,provider,model,source,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,steps,harness_cost_micros,data_quality) SELECT user_id,(observed_at AT TIME ZONE 'Europe/Bucharest')::date,host_id,project_id,harness,coalesce(provider,''),coalesce(model,''),'event-rollup',sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(request_count),sum(harness_cost_micros),'calculated' FROM usage_events WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) AND source<>'opencode-api' GROUP BY user_id,(observed_at AT TIME ZONE 'Europe/Bucharest')::date,host_id,project_id,harness,provider,model ON CONFLICT(user_id,day,source,harness,provider,model,host_id,project_id) DO UPDATE SET input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,steps=EXCLUDED.steps,harness_cost_micros=EXCLUDED.harness_cost_micros,updated_at=now()`, userID, eventDays)
+	_, err := s.store.Pool.Exec(ctx, `INSERT INTO daily_usage(user_id,day,host_id,project_id,harness,provider,model,source,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,steps,harness_cost_micros,data_quality) SELECT user_id,(observed_at AT TIME ZONE '`+zone+`')::date,host_id,project_id,harness,coalesce(provider,''),coalesce(model,''),'event-rollup',sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(request_count),sum(harness_cost_micros),'calculated' FROM usage_events WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) AND source<>'opencode-api' GROUP BY user_id,(observed_at AT TIME ZONE '`+zone+`')::date,host_id,project_id,harness,provider,model ON CONFLICT(user_id,day,source,harness,provider,model,host_id,project_id) DO UPDATE SET input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,steps=EXCLUDED.steps,harness_cost_micros=EXCLUDED.harness_cost_micros,updated_at=now()`, userID, eventDays)
 	if err != nil {
 		return result, err
 	}

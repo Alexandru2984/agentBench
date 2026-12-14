@@ -57,9 +57,13 @@ func (s *Server) importQualityReport(c *gin.Context) {
 	}
 	fingerprint := sha256.Sum256(body)
 	identity := currentIdentity(c)
-	projectID := optionalUUID(c.PostForm("project_id"))
-	runID := optionalUUID(c.PostForm("benchmark_run_id"))
-	sessionID := optionalUUID(c.PostForm("session_id"))
+	projectID, ok1 := parseOptionalUUID(c.PostForm("project_id"))
+	runID, ok2 := parseOptionalUUID(c.PostForm("benchmark_run_id"))
+	sessionID, ok3 := parseOptionalUUID(c.PostForm("session_id"))
+	if !ok1 || !ok2 || !ok3 {
+		respondError(c, http.StatusBadRequest, "validation_error", "Association identifiers must be valid UUIDs")
+		return
+	}
 	result, err := s.store.Pool.Exec(c.Request.Context(), `INSERT INTO quality_reports(user_id,project_id,benchmark_run_id,session_id,report_type,observed_at,tests_total,tests_passed,tests_failed,tests_skipped,coverage_basis_points,findings,source,fingerprint) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 WHERE ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM projects WHERE id=$2 AND user_id=$1)) AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM benchmark_runs WHERE id=$3 AND user_id=$1)) AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM agent_sessions WHERE id=$4 AND user_id=$1)) ON CONFLICT DO NOTHING`, identity.User.ID, projectID, runID, sessionID, reportType, observed, total, passed, failed, skipped, coverage, findings, reportType+"_import", fingerprint[:])
 	if err != nil {
 		s.logger.Error("quality report insert failed", "error", err)
@@ -113,15 +117,16 @@ func parseJUnit(body []byte) (*int, *int, *int, *int, error) {
 
 func parseLCOV(body []byte) (*int, *int, *int, error) {
 	lines, hit := 0, 0
-	for _, line := range strings.Split(string(body), "\n") {
+	for _, rawLine := range strings.Split(string(body), "\n") {
+		line := strings.TrimSpace(rawLine)
 		if strings.HasPrefix(line, "LF:") {
-			value, err := strconv.Atoi(strings.TrimPrefix(line, "LF:"))
+			value, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "LF:")))
 			if err != nil || value < 0 {
 				return nil, nil, nil, err
 			}
 			lines += value
 		} else if strings.HasPrefix(line, "LH:") {
-			value, err := strconv.Atoi(strings.TrimPrefix(line, "LH:"))
+			value, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "LH:")))
 			if err != nil || value < 0 {
 				return nil, nil, nil, err
 			}
@@ -154,10 +159,52 @@ func parseSARIF(body []byte) (*int, error) {
 	return &count, nil
 }
 
-func pointerInt(value int) *int { return &value }
-func optionalUUID(value string) any {
-	if len(value) == 36 {
-		return value
+func (s *Server) listQualityReports(c *gin.Context) {
+	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT q.id,q.project_id,p.alias,q.benchmark_run_id,q.session_id,q.report_type,q.observed_at,q.tests_total,q.tests_passed,q.tests_failed,q.tests_skipped,q.coverage_basis_points,q.findings,q.source,q.created_at FROM quality_reports q LEFT JOIN projects p ON p.id=q.project_id WHERE q.user_id=$1 ORDER BY q.observed_at DESC LIMIT 200`, currentIdentity(c).User.ID)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load quality reports")
+		return
 	}
-	return nil
+	defer rows.Close()
+	items := []gin.H{}
+	for rows.Next() {
+		var id, reportType, source string
+		var projectID, projectAlias, runID, sessionID *string
+		var total, passed, failed, skipped, coverage, findings *int
+		var observed, created time.Time
+		if err := rows.Scan(&id, &projectID, &projectAlias, &runID, &sessionID, &reportType, &observed, &total, &passed, &failed, &skipped, &coverage, &findings, &source, &created); err == nil {
+			var passRate *float64
+			if total != nil && passed != nil && *total > 0 {
+				v := float64(*passed) / float64(*total)
+				passRate = &v
+			}
+			items = append(items, gin.H{"id": id, "project_id": projectID, "project": projectAlias, "benchmark_run_id": runID, "session_id": sessionID, "report_type": reportType, "observed_at": observed, "tests_total": total, "tests_passed": passed, "tests_failed": failed, "tests_skipped": skipped, "pass_rate": passRate, "coverage_basis_points": coverage, "findings": findings, "source": source, "created_at": created})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (s *Server) deleteQualityReport(c *gin.Context) {
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Quality report not found")
+		return
+	}
+	result, err := s.store.Pool.Exec(c.Request.Context(), `DELETE FROM quality_reports WHERE id=$1 AND user_id=$2`, c.Param("id"), currentIdentity(c).User.ID)
+	if err != nil || result.RowsAffected() == 0 {
+		respondError(c, http.StatusNotFound, "not_found", "Quality report not found")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func pointerInt(value int) *int { return &value }
+func parseOptionalUUID(value string) (any, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil, true
+	}
+	if isValidUUID(trimmed) {
+		return trimmed, true
+	}
+	return nil, false
 }

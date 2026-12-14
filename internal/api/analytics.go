@@ -59,15 +59,30 @@ func sha256Sum(value string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-const combinedUsageCTE = `WITH daily AS (
+func userTimezone(tz string) string {
+	if tz == "UTC" {
+		return "UTC"
+	}
+	return "Europe/Bucharest"
+}
+
+func combinedUsageSQL(tz string) string {
+	zone := userTimezone(tz)
+	return `WITH daily AS (
 	SELECT d.day::timestamptz AS observed_at,d.provider,d.model,d.harness,d.host_id,d.project_id,d.input_tokens,d.output_tokens,d.cache_read_tokens,d.cache_write_tokens,d.reasoning_tokens,d.sessions,d.prompts,d.steps,d.harness_cost_micros,d.source,d.data_quality
-	FROM daily_usage d WHERE d.user_id=$1 AND d.day>=($2::timestamptz AT TIME ZONE 'Europe/Bucharest')::date AND d.day<=($3::timestamptz AT TIME ZONE 'Europe/Bucharest')::date
+	FROM daily_usage d WHERE d.user_id=$1 AND d.day>=($2::timestamptz AT TIME ZONE '` + zone + `')::date AND d.day<=($3::timestamptz AT TIME ZONE '` + zone + `')::date
 ), detailed AS (
 	SELECT e.observed_at,e.provider,e.model,e.harness,e.host_id,e.project_id,e.input_tokens,e.output_tokens,e.cache_read_tokens,e.cache_write_tokens,e.reasoning_tokens,NULL::bigint AS sessions,NULL::bigint AS prompts,e.request_count AS steps,e.harness_cost_micros,e.source,e.data_quality
 	FROM usage_events e WHERE e.user_id=$1 AND e.observed_at BETWEEN $2 AND $3
-	AND NOT (e.source='opencode-api' AND e.collection_method='session_snapshot' AND EXISTS(SELECT 1 FROM daily_usage d WHERE d.user_id=e.user_id AND d.source='opencode-stats' AND d.day=(e.observed_at AT TIME ZONE 'Europe/Bucharest')::date))
-	AND NOT (e.source LIKE '%-otel-metrics' AND (e.input_tokens IS NOT NULL OR e.output_tokens IS NOT NULL OR e.cache_read_tokens IS NOT NULL OR e.cache_write_tokens IS NOT NULL) AND EXISTS(SELECT 1 FROM usage_events l WHERE l.user_id=e.user_id AND l.session_id=e.session_id AND l.source=replace(e.source,'-metrics','-logs') AND (l.observed_at AT TIME ZONE 'Europe/Bucharest')::date=(e.observed_at AT TIME ZONE 'Europe/Bucharest')::date))
+	AND NOT (e.source='opencode-api' AND e.collection_method='session_snapshot' AND EXISTS(SELECT 1 FROM daily_usage d WHERE d.user_id=e.user_id AND d.source='opencode-stats' AND d.day=(e.observed_at AT TIME ZONE '` + zone + `')::date))
+	AND NOT (e.source LIKE '%-otel-metrics' AND (e.input_tokens IS NOT NULL OR e.output_tokens IS NOT NULL OR e.cache_read_tokens IS NOT NULL OR e.cache_write_tokens IS NOT NULL) AND EXISTS(SELECT 1 FROM usage_events l WHERE l.user_id=e.user_id AND l.session_id=e.session_id AND l.source=replace(e.source,'-metrics','-logs') AND (l.observed_at AT TIME ZONE '` + zone + `')::date=(e.observed_at AT TIME ZONE '` + zone + `')::date))
 ), combined AS (SELECT * FROM daily UNION ALL SELECT * FROM detailed) `
+}
+
+func escapeLike(value string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return replacer.Replace(value)
+}
 
 func (s *Server) overview(c *gin.Context) {
 	rangeValue, ok := parseDateRange(c)
@@ -75,12 +90,13 @@ func (s *Server) overview(c *gin.Context) {
 		return
 	}
 	identity := currentIdentity(c)
+	cte := combinedUsageSQL(identity.User.Timezone)
 	filters, args := analyticsFilters(c, identity.User.ID, rangeValue)
 	var totals struct {
 		Input, Output, CacheRead, CacheWrite, Reasoning, Steps, HarnessCost *int64
 		Sessions, Active, Projects                                          int64
 	}
-	query := combinedUsageCTE + `SELECT sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(steps),sum(harness_cost_micros) FROM combined WHERE 1=1` + filters
+	query := cte + `SELECT sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(steps),sum(harness_cost_micros) FROM combined WHERE 1=1` + filters
 	if err := s.store.Pool.QueryRow(c.Request.Context(), query, args...).Scan(&totals.Input, &totals.Output, &totals.CacheRead, &totals.CacheWrite, &totals.Reasoning, &totals.Steps, &totals.HarnessCost); err != nil {
 		respondError(c, http.StatusInternalServerError, "analytics_failed", "Unable to calculate overview")
 		return
@@ -118,7 +134,7 @@ func analyticsFilters(c *gin.Context, userID string, rangeValue dateRange) (stri
 	for index, item := range []struct {
 		query  string
 		column string
-	}{{"provider", "provider"}, {"model", "model"}, {"harness", "harness"}, {"project", "project_id::text"}, {"host", "host_id::text"}} {
+	}{{"provider", "combined.provider"}, {"model", "combined.model"}, {"harness", "combined.harness"}, {"project", "combined.project_id::text"}, {"host", "combined.host_id::text"}} {
 		if value := strings.TrimSpace(c.Query(item.query)); value != "" && len(value) <= 256 {
 			args = append(args, value)
 			clauses += fmt.Sprintf(" AND %s=$%d", item.column, len(args))
@@ -133,13 +149,15 @@ func (s *Server) tokenAnalytics(c *gin.Context) {
 	if !ok {
 		return
 	}
-	filters, args := analyticsFilters(c, currentIdentity(c).User.ID, rangeValue)
+	identity := currentIdentity(c)
+	tz := userTimezone(identity.User.Timezone)
+	filters, args := analyticsFilters(c, identity.User.ID, rangeValue)
 	bucket := c.DefaultQuery("bucket", "day")
 	if bucket != "hour" && bucket != "day" && bucket != "week" && bucket != "month" {
 		respondError(c, http.StatusBadRequest, "invalid_bucket", "Bucket must be hour, day, week or month")
 		return
 	}
-	query := combinedUsageCTE + `SELECT date_trunc('` + bucket + `',observed_at AT TIME ZONE 'Europe/Bucharest') AS bucket,sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(steps),sum(harness_cost_micros),count(*) AS observations FROM combined WHERE 1=1` + filters + ` GROUP BY bucket ORDER BY bucket LIMIT 1000`
+	query := combinedUsageSQL(tz) + `SELECT date_trunc('` + bucket + `',observed_at AT TIME ZONE '` + tz + `') AS bucket,sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(steps),sum(harness_cost_micros),count(*) AS observations FROM combined WHERE 1=1` + filters + ` GROUP BY bucket ORDER BY bucket LIMIT 1000`
 	rows, err := s.store.Pool.Query(c.Request.Context(), query, args...)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "analytics_failed", "Unable to calculate token analytics")
@@ -157,7 +175,7 @@ func (s *Server) tokenAnalytics(c *gin.Context) {
 		}
 		series = append(series, tokenPoint(bucketTime, input, output, read, write, reasoning, steps, cost, observations))
 	}
-	c.JSON(http.StatusOK, gin.H{"series": series, "bucket": bucket, "range": rangeValue, "timezone": "Europe/Bucharest", "definitions": gin.H{"total_processed": "input + output + cache read + cache write; reasoning is not added again because sources commonly include it in output", "cache_hit_ratio": "cache read / (input + cache read + cache write), when denominator is observed", "source_precedence": "OpenCode daily official stats replace same-day cumulative session snapshots to prevent double counting"}})
+	c.JSON(http.StatusOK, gin.H{"series": series, "bucket": bucket, "range": rangeValue, "timezone": tz, "definitions": gin.H{"total_processed": "input + output + cache read + cache write; reasoning is not added again because sources commonly include it in output", "cache_hit_ratio": "cache read / (input + cache read + cache write), when denominator is observed", "source_precedence": "OpenCode daily official stats replace same-day cumulative session snapshots to prevent double counting"}})
 }
 
 func tokenPoint(bucket time.Time, input, output, read, write, reasoning, steps, cost *int64, observations int) gin.H {
@@ -202,12 +220,19 @@ func (s *Server) dimensionAnalytics(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, "invalid_dimension", "Unsupported analytics dimension")
 		return
 	}
-	filters, args := analyticsFilters(c, currentIdentity(c).User.ID, rangeValue)
-	column := "coalesce(" + dimension + ",'Unavailable')"
-	if dimension == "project" || dimension == "host" {
-		column = "coalesce(" + dimension + "_id::text,'Unavailable')"
+	identity := currentIdentity(c)
+	filters, args := analyticsFilters(c, identity.User.ID, rangeValue)
+	column := "coalesce(combined." + dimension + ",'Unavailable')"
+	joinClause := ""
+	switch dimension {
+	case "project":
+		column = "coalesce(p.alias,combined.project_id::text,'Unavailable')"
+		joinClause = " LEFT JOIN projects p ON p.id=combined.project_id AND p.user_id=$1"
+	case "host":
+		column = "coalesce(h.name,combined.host_id::text,'Unavailable')"
+		joinClause = " LEFT JOIN hosts h ON h.id=combined.host_id AND h.user_id=$1"
 	}
-	query := combinedUsageCTE + `SELECT ` + column + ` AS label,sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(steps),sum(harness_cost_micros),count(DISTINCT source) FROM combined WHERE 1=1` + filters + ` GROUP BY label ORDER BY sum(coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0)) DESC NULLS LAST LIMIT 100`
+	query := combinedUsageSQL(identity.User.Timezone) + `SELECT ` + column + ` AS label,sum(combined.input_tokens),sum(combined.output_tokens),sum(combined.cache_read_tokens),sum(combined.cache_write_tokens),sum(combined.reasoning_tokens),sum(combined.steps),sum(combined.harness_cost_micros),count(DISTINCT combined.source) FROM combined` + joinClause + ` WHERE 1=1` + filters + ` GROUP BY label ORDER BY sum(coalesce(combined.input_tokens,0)+coalesce(combined.output_tokens,0)+coalesce(combined.cache_read_tokens,0)+coalesce(combined.cache_write_tokens,0)) DESC NULLS LAST LIMIT 100`
 	rows, err := s.store.Pool.Query(c.Request.Context(), query, args...)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "analytics_failed", "Unable to calculate comparison")
@@ -238,9 +263,27 @@ func (s *Server) listSessions(c *gin.Context) {
 			where += fmt.Sprintf(" AND %s=$%d", item.column, len(args))
 		}
 	}
+	if fromVal := strings.TrimSpace(c.Query("from")); fromVal != "" {
+		parsedFrom, err := parseDate(fromVal, false)
+		if err != nil {
+			respondError(c, http.StatusBadRequest, "invalid_date_range", "Invalid from date; use YYYY-MM-DD or RFC3339")
+			return
+		}
+		args = append(args, parsedFrom)
+		where += fmt.Sprintf(" AND COALESCE(s.last_event_at,s.started_at,s.created_at)>=$%d", len(args))
+	}
+	if toVal := strings.TrimSpace(c.Query("to")); toVal != "" {
+		parsedTo, err := parseDate(toVal, true)
+		if err != nil {
+			respondError(c, http.StatusBadRequest, "invalid_date_range", "Invalid to date; use YYYY-MM-DD or RFC3339")
+			return
+		}
+		args = append(args, parsedTo)
+		where += fmt.Sprintf(" AND COALESCE(s.started_at,s.last_event_at,s.created_at)<=$%d", len(args))
+	}
 	if query := strings.TrimSpace(c.Query("q")); query != "" {
-		args = append(args, "%"+query+"%")
-		where += fmt.Sprintf(" AND (s.external_id ILIKE $%d OR s.model ILIKE $%d OR s.provider ILIKE $%d)", len(args), len(args), len(args))
+		args = append(args, "%"+escapeLike(query)+"%")
+		where += fmt.Sprintf(` AND (s.external_id ILIKE $%d ESCAPE '\' OR s.model ILIKE $%d ESCAPE '\' OR s.provider ILIKE $%d ESCAPE '\')`, len(args), len(args), len(args))
 	}
 	var total int64
 	if err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM agent_sessions s WHERE `+where, args...).Scan(&total); err != nil {
@@ -352,8 +395,9 @@ func (s *Server) exportUsageCSV(c *gin.Context) {
 	if !ok {
 		return
 	}
-	filters, args := analyticsFilters(c, currentIdentity(c).User.ID, rangeValue)
-	rows, err := s.store.Pool.Query(c.Request.Context(), combinedUsageCTE+`SELECT observed_at,source,coalesce(harness,''),coalesce(provider,''),coalesce(model,''),input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,steps,harness_cost_micros,data_quality FROM combined WHERE 1=1`+filters+` ORDER BY observed_at LIMIT 100000`, args...)
+	identity := currentIdentity(c)
+	filters, args := analyticsFilters(c, identity.User.ID, rangeValue)
+	rows, err := s.store.Pool.Query(c.Request.Context(), combinedUsageSQL(identity.User.Timezone)+`SELECT observed_at,source,coalesce(harness,''),coalesce(provider,''),coalesce(model,''),input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,steps,harness_cost_micros,data_quality FROM combined WHERE 1=1`+filters+` ORDER BY observed_at LIMIT 100000`, args...)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "export_failed", "Unable to export usage")
 		return

@@ -16,19 +16,25 @@ export function AnalyticsChart({ title, labels, series, height = 300, valueForma
   const element = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
   const [table, setTable] = useState(false)
+  const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'))
+  useEffect(() => {
+    const observer = new MutationObserver(() => setIsDark(document.documentElement.classList.contains('dark')))
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+    return () => observer.disconnect()
+  }, [])
   const options = useMemo(() => ({ labels, series }), [labels, series])
   useEffect(() => {
     if (!element.current || table) return
     chart.current = echarts.init(element.current, undefined, { renderer: 'canvas' })
-    const dark = document.documentElement.classList.contains('dark')
+    const dark = isDark
     const text = dark ? '#9aa8b8' : '#59687a'
     const line = dark ? '#263241' : '#dfe5ec'
     chart.current.setOption({
       animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       aria: { enabled: true, decal: { show: true }, description: title },
       color: series.map((item) => item.color ?? colorFor(item.name)),
-      grid: { top: 40, left: 58, right: 20, bottom: labels.length > 20 ? 64 : 36 },
-      legend: { top: 0, textStyle: { color: text, fontSize: 11 }, icon: 'roundRect', itemWidth: 10, itemHeight: 4 },
+      grid: { top: 44, left: 58, right: 18, bottom: labels.length > 20 ? 64 : 36 },
+      legend: { top: 0, type: 'scroll', textStyle: { color: text, fontSize: 11 }, pageTextStyle: { color: text }, icon: 'roundRect', itemWidth: 10, itemHeight: 4 },
       tooltip: { trigger: 'axis', confine: true, backgroundColor: dark ? '#151e29' : '#ffffff', borderColor: line, textStyle: { color: dark ? '#e8edf3' : '#15202b', fontSize: 12 }, valueFormatter: (value: number | string) => typeof value === 'number' ? valueFormatter(value) : '—' },
       xAxis: { type: 'category', data: labels, axisLine: { lineStyle: { color: line } }, axisTick: { show: false }, axisLabel: { color: text, fontSize: 10, hideOverlap: true } },
       yAxis: { type: 'value', splitLine: { lineStyle: { color: line, opacity: .65 } }, axisLabel: { color: text, fontSize: 10, formatter: (value: number) => valueFormatter(value) } },
@@ -38,6 +44,6 @@ export function AnalyticsChart({ title, labels, series, height = 300, valueForma
     const resize = new ResizeObserver(() => chart.current?.resize())
     resize.observe(element.current)
     return () => { resize.disconnect(); chart.current?.dispose(); chart.current = null }
-  }, [options, table, title, valueFormatter, labels, series])
+  }, [options, table, title, valueFormatter, labels, series, isDark])
   return <div className="chart-container"><div className="chart-toolbar"><span>{title}</span><Button variant="ghost" size="sm" aria-label={table ? 'Show chart' : 'Show accessible data table'} onClick={() => setTable(!table)}>{table ? <BarChart3 size={16} /> : <Table2 size={16} />}</Button></div>{table ? <DataTable caption={title} headers={tableHeaders}>{labels.map((label, index) => <tr key={label}><td>{label}</td>{series.map((item) => <td key={item.name}>{item.data[index] == null ? '—' : valueFormatter(item.data[index] as number)}</td>)}</tr>)}</DataTable> : <div ref={element} style={{ height }} role="img" aria-label={title} />}</div>
 }

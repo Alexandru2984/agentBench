@@ -16,3 +16,12 @@ export const formatDuration = (seconds: number | null | undefined): string => {
 export const percent = (value: number | null | undefined): string => value == null ? '—' : `${(value * 100).toFixed(1)}%`
 export const isRecentlyObserved = (value: string | null): boolean => value != null && Date.now() - new Date(value).getTime() < 15 * 60 * 1000
 export const safeText = (value: string | null | undefined): string => value || 'Unavailable'
+export const safeExternalURL = (value: string | null | undefined): string | null => {
+  if (!value) return null
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}

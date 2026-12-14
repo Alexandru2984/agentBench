@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDuration, formatMoneyMicros, formatNumber, isRecentlyObserved } from './format'
+import { formatDuration, formatMoneyMicros, formatNumber, isRecentlyObserved, safeExternalURL } from './format'
 
 describe('metric formatting', () => {
   it('keeps unknown values visibly unavailable', () => {
@@ -15,5 +15,13 @@ describe('metric formatting', () => {
   it('distinguishes recent and stale observations', () => {
     expect(isRecentlyObserved(new Date().toISOString())).toBe(true)
     expect(isRecentlyObserved('2020-01-01T00:00:00Z')).toBe(false)
+  })
+  it('allows only http and https external URLs', () => {
+    expect(safeExternalURL('https://anthropic.com/pricing')).toBe('https://anthropic.com/pricing')
+    expect(safeExternalURL('http://example.test/rates')).toBe('http://example.test/rates')
+    expect(safeExternalURL('javascript:alert(1)')).toBeNull()
+    expect(safeExternalURL('data:text/html,<script>alert(1)</script>')).toBeNull()
+    expect(safeExternalURL('ftp://example.com')).toBeNull()
+    expect(safeExternalURL('')).toBeNull()
   })
 })

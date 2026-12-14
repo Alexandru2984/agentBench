@@ -1,6 +1,7 @@
 package api
 
 import (
+	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
@@ -237,16 +238,26 @@ func (s *Server) subscriptionAnalytics(c *gin.Context) {
 		return
 	}
 	identity := currentIdentity(c)
+	tz := userTimezone(identity.User.Timezone)
+	cte := combinedUsageSQL(tz)
 	filters, args := analyticsFilters(c, identity.User.ID, rangeValue)
-	apiCost, priced, unpriced, err := s.calculateAPICost(c, filters, args)
+	apiCost, priced, unpriced, err := s.calculateAPICost(c, cte, filters, args)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "cost_failed", "Unable to calculate API-equivalent cost")
 		return
 	}
-	var tokens, sessions *int64
-	if err := s.store.Pool.QueryRow(c.Request.Context(), combinedUsageCTE+`SELECT sum(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR cache_read_tokens IS NOT NULL OR cache_write_tokens IS NOT NULL THEN coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0) END),sum(sessions) FROM combined WHERE 1=1`+filters, args...).Scan(&tokens, &sessions); err != nil {
+	var tokens, dailySessions *int64
+	if err := s.store.Pool.QueryRow(c.Request.Context(), cte+`SELECT sum(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR cache_read_tokens IS NOT NULL OR cache_write_tokens IS NOT NULL THEN coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0) END),sum(sessions) FROM combined WHERE 1=1`+filters, args...).Scan(&tokens, &dailySessions); err != nil {
 		respondError(c, http.StatusInternalServerError, "analytics_failed", "Unable to calculate subscription efficiency")
 		return
+	}
+	var observedSessionsCount int64
+	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(DISTINCT source||':'||external_id) FROM agent_sessions WHERE user_id=$1 AND (started_at BETWEEN $2 AND $3 OR last_event_at BETWEEN $2 AND $3)`, identity.User.ID, rangeValue.From, rangeValue.To).Scan(&observedSessionsCount)
+	var sessions *int64
+	if observedSessionsCount > 0 {
+		sessions = &observedSessionsCount
+	} else if dailySessions != nil && *dailySessions > 0 {
+		sessions = dailySessions
 	}
 	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT id,provider,plan_name,price_minor,currency,billing_cycle FROM subscriptions WHERE user_id=$1 AND active ORDER BY provider`, identity.User.ID)
 	if err != nil {
@@ -265,12 +276,16 @@ func (s *Server) subscriptionAnalytics(c *gin.Context) {
 			}
 			var costPerSession, costPerMillion *int64
 			if sessions != nil && *sessions > 0 {
-				value := monthly * 100 / *sessions
+				value := monthly / *sessions
 				costPerSession = &value
 			}
 			if tokens != nil && *tokens > 0 {
-				value := monthly * 1_000_000 / *tokens
-				costPerMillion = &value
+				num := new(big.Int).Mul(big.NewInt(monthly), big.NewInt(1_000_000))
+				quot := new(big.Int).Quo(num, big.NewInt(*tokens))
+				if quot.IsInt64() {
+					value := quot.Int64()
+					costPerMillion = &value
+				}
 			}
 			items = append(items, gin.H{"id": id, "provider": provider, "plan_name": plan, "monthly_minor": monthly, "annualized_minor": monthly * 12, "currency": currency, "cost_per_observed_session_minor": costPerSession, "cost_per_million_observed_tokens_minor": costPerMillion, "coverage": "Observed usage across all providers; provider allocation requires matching provider identifiers and is not implied here"})
 		}
@@ -278,8 +293,8 @@ func (s *Server) subscriptionAnalytics(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items, "api_equivalent_cost_micros": apiCost, "priced_observations": priced, "unpriced_observations": unpriced, "observed_tokens": tokens, "observed_sessions": sessions, "methodology": gin.H{"api_equivalent": "Effective-dated public or manually entered API prices applied to observed token categories using integer micro-USD", "not_actual_spend": true, "not_savings": true, "shared_plan_note": "Per-model subscription billing is not inferred for shared plans"}})
 }
 
-func (s *Server) calculateAPICost(c *gin.Context, filters string, args []any) (*int64, int, int, error) {
-	query := combinedUsageCTE + `SELECT observed_at::date,coalesce(provider,''),coalesce(model,''),sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million FROM combined LEFT JOIN LATERAL (SELECT input_micros_per_million,output_micros_per_million,cache_read_micros_per_million,cache_write_micros_per_million,reasoning_micros_per_million FROM pricing_rates p WHERE p.user_id=$1 AND p.provider=combined.provider AND p.model=combined.model AND p.effective_from<=combined.observed_at::date ORDER BY p.effective_from DESC LIMIT 1) r ON true WHERE 1=1` + filters + ` GROUP BY observed_at::date,provider,model,r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million`
+func (s *Server) calculateAPICost(c *gin.Context, cte, filters string, args []any) (*int64, int, int, error) {
+	query := cte + `SELECT observed_at::date,coalesce(provider,''),coalesce(model,''),sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million FROM combined LEFT JOIN LATERAL (SELECT input_micros_per_million,output_micros_per_million,cache_read_micros_per_million,cache_write_micros_per_million,reasoning_micros_per_million FROM pricing_rates p WHERE p.user_id=$1 AND p.provider=combined.provider AND p.model=combined.model AND p.effective_from<=combined.observed_at::date ORDER BY p.effective_from DESC LIMIT 1) r ON true WHERE 1=1` + filters + ` GROUP BY observed_at::date,provider,model,r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million`
 	rows, err := s.store.Pool.Query(c.Request.Context(), query, args...)
 	if err != nil {
 		return nil, 0, 0, err
