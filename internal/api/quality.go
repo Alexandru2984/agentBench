@@ -15,23 +15,13 @@ import (
 )
 
 func (s *Server) importQualityReport(c *gin.Context) {
-	if err := c.Request.ParseMultipartForm(4 << 20); err != nil {
-		respondError(c, http.StatusBadRequest, "invalid_upload", "Quality report exceeds the 4 MiB limit")
-		return
-	}
-	file, header, err := c.Request.FormFile("file")
-	if err != nil || header.Size > 4<<20 {
-		respondError(c, http.StatusBadRequest, "invalid_upload", "A report of up to 4 MiB is required")
-		return
-	}
-	defer file.Close()
-	body, err := io.ReadAll(io.LimitReader(file, 4<<20+1))
-	if err != nil || len(body) > 4<<20 {
-		respondError(c, http.StatusBadRequest, "invalid_upload", "Unable to read report")
+	body, ok := readUpload(c, "Quality report")
+	if !ok {
 		return
 	}
 	reportType := c.PostForm("report_type")
 	var total, passed, failed, skipped, coverage, findings *int
+	var err error
 	switch reportType {
 	case "junit":
 		total, passed, failed, skipped, err = parseJUnit(body)
@@ -121,14 +111,14 @@ func parseLCOV(body []byte) (*int, *int, *int, error) {
 		line := strings.TrimSpace(rawLine)
 		if strings.HasPrefix(line, "LF:") {
 			value, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "LF:")))
-			if err != nil || value < 0 {
-				return nil, nil, nil, err
+			if err != nil || value < 0 || value > 1<<30 {
+				return nil, nil, nil, strconv.ErrSyntax
 			}
 			lines += value
 		} else if strings.HasPrefix(line, "LH:") {
 			value, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "LH:")))
-			if err != nil || value < 0 {
-				return nil, nil, nil, err
+			if err != nil || value < 0 || value > 1<<30 {
+				return nil, nil, nil, strconv.ErrSyntax
 			}
 			hit += value
 		}
@@ -146,8 +136,11 @@ func parseSARIF(body []byte) (*int, error) {
 			Results []json.RawMessage `json:"results"`
 		} `json:"runs"`
 	}
-	if err := json.Unmarshal(body, &report); err != nil || len(report.Runs) > 100 {
+	if err := json.Unmarshal(body, &report); err != nil {
 		return nil, err
+	}
+	if len(report.Runs) == 0 || len(report.Runs) > 100 {
+		return nil, strconv.ErrRange
 	}
 	count := 0
 	for _, run := range report.Runs {
@@ -180,6 +173,9 @@ func (s *Server) listQualityReports(c *gin.Context) {
 			}
 			items = append(items, gin.H{"id": id, "project_id": projectID, "project": projectAlias, "benchmark_run_id": runID, "session_id": sessionID, "report_type": reportType, "observed_at": observed, "tests_total": total, "tests_passed": passed, "tests_failed": failed, "tests_skipped": skipped, "pass_rate": passRate, "coverage_basis_points": coverage, "findings": findings, "source": source, "created_at": created})
 		}
+	}
+	if s.rowsFailed(c, rows) {
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }

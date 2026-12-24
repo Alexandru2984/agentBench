@@ -24,3 +24,12 @@ func TestLCOVAndSARIF(t *testing.T) {
 		t.Fatalf("unexpected SARIF summary: %v %v", findings, err)
 	}
 }
+
+func TestQualityParsersRejectImpossibleSummaries(t *testing.T) {
+	if _, _, _, err := parseLCOV([]byte("LF:-5\nLH:1\n")); err == nil {
+		t.Fatal("negative LCOV counters were accepted")
+	}
+	if _, err := parseSARIF([]byte(`{"runs":[]}`)); err == nil {
+		t.Fatal("SARIF without runs was accepted")
+	}
+}

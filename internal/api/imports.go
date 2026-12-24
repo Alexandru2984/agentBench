@@ -18,20 +18,34 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func (s *Server) importFile(c *gin.Context) {
-	if err := c.Request.ParseMultipartForm(4 << 20); err != nil {
-		respondError(c, http.StatusBadRequest, "invalid_upload", "Upload exceeds the 4 MiB limit")
-		return
+const maxUploadBytes = 4 << 20
+
+// readUpload returns one bounded multipart file. The hard body cap applies before
+// parsing; ParseMultipartForm alone only limits memory and spills to disk.
+func readUpload(c *gin.Context, label string) ([]byte, bool) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes+64<<10)
+	if err := c.Request.ParseMultipartForm(maxUploadBytes); err != nil {
+		respondError(c, http.StatusBadRequest, "invalid_upload", label+" is malformed or exceeds the 4 MiB limit")
+		return nil, false
 	}
+	defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
 	file, header, err := c.Request.FormFile("file")
-	if err != nil || header.Size > 4<<20 {
+	if err != nil || header.Size > maxUploadBytes {
 		respondError(c, http.StatusBadRequest, "invalid_upload", "A file of up to 4 MiB is required")
-		return
+		return nil, false
 	}
 	defer file.Close()
-	body, err := io.ReadAll(io.LimitReader(file, 4<<20+1))
-	if err != nil || len(body) > 4<<20 {
+	body, err := io.ReadAll(io.LimitReader(file, maxUploadBytes+1))
+	if err != nil || len(body) > maxUploadBytes {
 		respondError(c, http.StatusBadRequest, "invalid_upload", "Unable to read a bounded upload")
+		return nil, false
+	}
+	return body, true
+}
+
+func (s *Server) importFile(c *gin.Context) {
+	body, ok := readUpload(c, "Upload")
+	if !ok {
 		return
 	}
 	source := c.PostForm("source")
@@ -223,10 +237,6 @@ func parseUsageCSV(reader io.Reader) ([]telemetry.Event, int, error) {
 			rejected++
 			continue
 		}
-		if len(events) >= telemetry.MaxBatchSize {
-			rejected++
-			continue
-		}
 		events = append(events, event)
 	}
 	return events, rejected, nil
@@ -249,11 +259,15 @@ func (s *Server) listImports(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "source": source, "status": status, "rows_accepted": accepted, "rows_rejected": rejected, "error_summary": errors, "created_at": created, "completed_at": completed})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
+// sanitizeCSVCell neutralizes spreadsheet formula injection on export.
 func sanitizeCSVCell(value string) string {
-	if strings.HasPrefix(value, "=") || strings.HasPrefix(value, "+") || strings.HasPrefix(value, "-") || strings.HasPrefix(value, "@") {
+	if value != "" && strings.ContainsRune("=+-@\t\r\n", rune(value[0])) {
 		return "'" + value
 	}
 	return value
