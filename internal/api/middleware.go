@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,6 +27,10 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			return
 		}
 		identity, err := s.auth.Authenticate(c.Request.Context(), token)
+		if err != nil && !errors.Is(err, auth.ErrInvalidCredentials) {
+			respondError(c, http.StatusServiceUnavailable, "temporarily_unavailable", "Unable to verify the session right now; try again shortly")
+			return
+		}
 		if err != nil {
 			respondError(c, http.StatusUnauthorized, "authentication_required", "Authentication required")
 			c.Abort()
@@ -99,6 +104,11 @@ func (s *Server) requireCollector() gin.HandlerFunc {
 			return
 		}
 		identity, err := s.auth.AuthenticateCollector(c.Request.Context(), strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")))
+		if err != nil && !errors.Is(err, auth.ErrInvalidCredentials) {
+			// 503 keeps collectors retrying; a 401 would make them drop telemetry.
+			respondError(c, http.StatusServiceUnavailable, "temporarily_unavailable", "Unable to verify the collector right now; retry with backoff")
+			return
+		}
 		if err != nil {
 			respondError(c, http.StatusUnauthorized, "collector_authentication_required", "A valid scoped collector credential is required")
 			c.Abort()

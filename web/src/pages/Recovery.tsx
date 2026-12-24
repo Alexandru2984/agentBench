@@ -6,12 +6,13 @@ import { Button, Field, Notice } from '../components/ui'
 export function ResetPasswordPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const [token] = useState(() => params.get('token') ?? '')
+  // The token travels in the fragment, which browsers never send to servers or logs.
+  const [token] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('token') ?? params.get('token') ?? '')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (params.get('token')) {
+    if (params.get('token') || window.location.hash) {
       window.history.replaceState({}, '', '/reset-password')
     }
   }, [params])

@@ -22,10 +22,18 @@ func (s *Server) authStatus(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to check account status")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"bootstrap_required": count == 0, "registration_enabled": false})
+	c.JSON(http.StatusOK, gin.H{"bootstrap_required": count == 0 && s.webBootstrapAllowed(), "registration_enabled": false})
 }
 
+// webBootstrapAllowed keeps the first-owner form off the public internet. In
+// production the first owner is created from the protected server environment.
+func (s *Server) webBootstrapAllowed() bool { return s.cfg.Environment != "production" }
+
 func (s *Server) bootstrap(c *gin.Context) {
+	if !s.webBootstrapAllowed() {
+		respondError(c, http.StatusForbidden, "bootstrap_disabled", "Create the first owner with AGENTBENCH_BOOTSTRAP_EMAIL and AGENTBENCH_BOOTSTRAP_PASSWORD in the server environment")
+		return
+	}
 	var input credentialsInput
 	if err := decodeStrict(c, &input, 16<<10); err != nil || len(input.Password) < 12 {
 		respondError(c, http.StatusBadRequest, "validation_error", "A valid email and a password of at least 12 characters are required")
@@ -55,7 +63,10 @@ func (s *Server) login(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, "validation_error", "A valid email and password are required")
 		return
 	}
-	if !s.limiter.allow("login-account:"+normalizeEmail(input.Email), 10, 10*time.Minute) {
+	// The tight limit is scoped to account and network so that one attacker cannot
+	// lock the owner out; the wide limit still bounds distributed guessing.
+	account := normalizeEmail(input.Email)
+	if !s.limiter.allow("login-account:"+account+"|"+clientNetwork(c.ClientIP()), 10, 10*time.Minute) || !s.limiter.allow("login-account:"+account, 60, 10*time.Minute) {
 		respondError(c, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts for this account; try again later")
 		return
 	}
@@ -88,8 +99,11 @@ func (s *Server) clearSessionCookie(c *gin.Context) {
 
 func (s *Server) logout(c *gin.Context) {
 	identity := currentIdentity(c)
-	_ = s.auth.Logout(c.Request.Context(), identity.SessionID)
-	s.sse.disconnectUser(identity.User.ID)
+	if err := s.auth.Logout(c.Request.Context(), identity.SessionID); err != nil {
+		respondError(c, http.StatusServiceUnavailable, "logout_failed", "Unable to end the session; try again")
+		return
+	}
+	s.sse.disconnectSession(identity.User.ID, identity.SessionID)
 	s.clearSessionCookie(c)
 	c.Status(http.StatusNoContent)
 }
@@ -145,6 +159,9 @@ func (s *Server) securityEvents(c *gin.Context) {
 			items = append(items, gin.H{"event_type": eventType, "detail": detail, "created_at": created})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
@@ -174,8 +191,8 @@ func (s *Server) revokeAuthSession(c *gin.Context) {
 		respondError(c, http.StatusNotFound, "not_found", "Session not found")
 		return
 	}
+	s.sse.disconnectSession(identity.User.ID, sessionID)
 	if sessionID == identity.SessionID {
-		s.sse.disconnectUser(identity.User.ID)
 		s.clearSessionCookie(c)
 	}
 	c.Status(http.StatusNoContent)
@@ -188,6 +205,7 @@ func (s *Server) revokeOtherAuthSessions(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to revoke other sessions")
 		return
 	}
+	s.sse.disconnectOtherSessions(identity.User.ID, identity.SessionID)
 	c.JSON(http.StatusOK, gin.H{"revoked": revoked})
 }
 
@@ -219,7 +237,8 @@ func sanitizeUserAgent(raw string) string {
 		return r
 	}, strings.TrimSpace(raw))
 	if len(cleaned) > 200 {
-		cleaned = cleaned[:200]
+		// Cutting inside a multi-byte rune would make PostgreSQL reject the row.
+		cleaned = strings.ToValidUTF8(cleaned[:200], "")
 	}
 	return cleaned
 }

@@ -4,22 +4,26 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	pathpkg "path"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Alexandru2984/agentbench/internal/auth"
 	"github.com/Alexandru2984/agentbench/internal/config"
 	"github.com/Alexandru2984/agentbench/internal/notify"
 	"github.com/Alexandru2984/agentbench/internal/store"
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 )
 
 var (
@@ -44,6 +48,8 @@ type Server struct {
 	workerCtx context.Context
 	shutdown  context.CancelFunc
 	closeOnce sync.Once
+	jobs      sync.WaitGroup
+	jobSlots  chan struct{}
 	handler   http.Handler
 }
 
@@ -51,9 +57,13 @@ func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets f
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	workerCtx, cancel := context.WithCancel(context.Background())
-	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel}
-	router.Use(s.requestMiddleware())
-	router.SetTrustedProxies(cfg.TrustedProxies)
+	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool, auth.RetentionDefaults{ResourceDays: cfg.RetentionResourceDays, EventDays: cfg.RetentionEventDays, AggregateDays: cfg.RetentionAggregateDays}), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel, jobSlots: make(chan struct{}, 16)}
+	router.Use(s.requestMiddleware(), s.recoverPanics(), rejectMalformedQuery())
+	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		// Trusting nobody is the safe fallback for client address resolution.
+		logger.Error("invalid trusted proxy configuration; ignoring forwarded headers", "error", err)
+		_ = router.SetTrustedProxies(nil)
+	}
 	router.GET("/healthz", s.health)
 	router.GET("/readyz", s.ready)
 	s.routes(router)
@@ -71,7 +81,33 @@ func (s *Server) Close(ctx context.Context) {
 			s.shutdown()
 		}
 		s.sse.closeAll()
+		finished := make(chan struct{})
+		go func() { s.jobs.Wait(); close(finished) }()
+		select {
+		case <-finished:
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
 	})
+}
+
+// background runs bounded work that must outlive the request that started it.
+// Work is dropped when all slots are busy so a flood cannot pile up goroutines.
+func (s *Server) background(work func(context.Context)) {
+	select {
+	case s.jobSlots <- struct{}{}:
+	default:
+		s.logger.Warn("background job dropped; all slots are busy")
+		return
+	}
+	s.jobs.Add(1)
+	go func() {
+		defer s.jobs.Done()
+		defer func() { <-s.jobSlots }()
+		ctx, cancel := context.WithTimeout(s.workerCtx, 30*time.Second)
+		defer cancel()
+		work(ctx)
+	}()
 }
 
 func (s *Server) BootstrapOwner(ctx context.Context, email, password string) (auth.User, bool, error) {
@@ -109,8 +145,8 @@ func (s *Server) routes(router *gin.Engine) {
 	private.GET("/live", s.live)
 	private.GET("/resources", s.resources)
 	private.GET("/integrations", s.integrations)
-	private.POST("/integrations/opencode/collect", s.collectOpenCode)
-	private.POST("/integrations/opencode-go/refresh", s.refreshOpenCodeGoQuota)
+	private.POST("/integrations/opencode/collect", s.requireAdmin(), s.collectOpenCode)
+	private.POST("/integrations/opencode-go/refresh", s.requireAdmin(), s.refreshOpenCodeGoQuota)
 	private.POST("/imports", s.importFile)
 	private.GET("/imports", s.listImports)
 	private.GET("/export/usage.csv", s.exportUsageCSV)
@@ -130,7 +166,7 @@ func (s *Server) routes(router *gin.Engine) {
 	private.GET("/projects", s.listProjects)
 	private.POST("/projects", s.createProject)
 	private.DELETE("/projects/:id", s.deleteProject)
-	private.POST("/projects/:id/git-snapshot", s.gitSnapshot)
+	private.POST("/projects/:id/git-snapshot", s.requireAdmin(), s.gitSnapshot)
 	private.GET("/git-snapshots", s.listGitSnapshots)
 	private.GET("/subscriptions", s.listSubscriptions)
 	private.POST("/subscriptions", s.createSubscription)
@@ -185,7 +221,7 @@ func (s *Server) ready(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": "ready", "queue_depth": len(s.ingest), "queue_capacity": cap(s.ingest)})
+	c.JSON(http.StatusOK, gin.H{"status": "ready"})
 }
 
 func (s *Server) requestMiddleware() gin.HandlerFunc {
@@ -214,6 +250,52 @@ func (s *Server) requestMiddleware() gin.HandlerFunc {
 		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
 		c.Next()
 		s.logger.Info("http request", "request_id", requestID, "method", c.Request.Method, "path", c.Request.URL.Path, "status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(), "client", c.ClientIP())
+	}
+}
+
+// rowsFailed reports a result set that ended early. Without this check a broken
+// connection or an unreadable row would look like a short but complete list.
+func (s *Server) rowsFailed(c *gin.Context, rows pgx.Rows) bool {
+	err := rows.Err()
+	if err == nil {
+		return false
+	}
+	s.logger.Error("reading query results failed", "request_id", c.GetString("requestID"), "path", c.Request.URL.Path, "error", err)
+	respondError(c, http.StatusInternalServerError, "database_error", "Unable to read the complete result")
+	return true
+}
+
+func (s *Server) recoverPanics() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if value := recover(); value != nil {
+				if err, ok := value.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(value)
+				}
+				s.logger.Error("request panicked", "request_id", c.GetString("requestID"), "path", c.Request.URL.Path, "panic", fmt.Sprint(value))
+				if !c.Writer.Written() {
+					respondError(c, http.StatusInternalServerError, "internal_error", "Unexpected server error")
+				}
+				c.Abort()
+			}
+		}()
+		c.Next()
+	}
+}
+
+// rejectMalformedQuery stops NUL bytes and invalid UTF-8 before they reach
+// PostgreSQL, where they would surface as internal errors.
+func rejectMalformedQuery() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		for key, values := range c.Request.URL.Query() {
+			for _, value := range append(values, key) {
+				if strings.ContainsRune(value, '\x00') || !utf8.ValidString(value) {
+					respondError(c, http.StatusBadRequest, "invalid_query", "Query parameters must be valid UTF-8 text")
+					return
+				}
+			}
+		}
+		c.Next()
 	}
 }
 
@@ -316,14 +398,17 @@ func randomID() string {
 	return hex.EncodeToString(buf)
 }
 
+const maxRateEntries = 20000
+
 type rateEntry struct {
-	window time.Time
-	count  int
+	expires time.Time
+	count   int
 }
 
 type rateLimiter struct {
-	mu      sync.Mutex
-	entries map[string]rateEntry
+	mu        sync.Mutex
+	entries   map[string]rateEntry
+	nextSweep time.Time
 }
 
 func newRateLimiter() *rateLimiter { return &rateLimiter{entries: make(map[string]rateEntry)} }
@@ -332,25 +417,51 @@ func (l *rateLimiter) allow(key string, limit int, window time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if len(l.entries) > 10000 {
+	if now.After(l.nextSweep) || len(l.entries) >= maxRateEntries && now.After(l.nextSweep.Add(-55*time.Second)) {
 		for k, entry := range l.entries {
-			if now.Sub(entry.window) > 2*window {
+			if !now.Before(entry.expires) {
 				delete(l.entries, k)
 			}
 		}
+		l.nextSweep = now.Add(time.Minute)
 	}
-	entry := l.entries[key]
-	if now.Sub(entry.window) >= window {
-		entry = rateEntry{window: now}
+	entry, exists := l.entries[key]
+	if !exists && len(l.entries) >= maxRateEntries {
+		// Keep memory bounded under a key flood by dropping an arbitrary entry.
+		for k := range l.entries {
+			delete(l.entries, k)
+			break
+		}
+	}
+	if !now.Before(entry.expires) {
+		entry = rateEntry{expires: now.Add(window)}
 	}
 	entry.count++
 	l.entries[key] = entry
 	return entry.count <= limit
 }
 
+// clientNetwork groups addresses one client can rotate through: a single IPv4
+// address, or the /64 that is normally delegated to one IPv6 subscriber.
+func clientNetwork(raw string) string {
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return raw
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.Prefix(64)
+	if err != nil {
+		return addr.String()
+	}
+	return prefix.String()
+}
+
 func (s *Server) loginRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !s.limiter.allow("login:"+c.ClientIP(), 10, time.Minute) {
+		if !s.limiter.allow("login:"+clientNetwork(c.ClientIP()), 10, time.Minute) {
 			respondError(c, http.StatusTooManyRequests, "rate_limited", "Too many attempts; try again later")
 			c.Abort()
 			return

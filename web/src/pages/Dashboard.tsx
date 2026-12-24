@@ -4,7 +4,7 @@ import { Activity, ArrowRight, CloudDownload, Database, FileJson, Flame, Refresh
 import { Link } from 'react-router-dom'
 import { api, jsonBody } from '../lib/api'
 import { formatMoneyMicros, formatMoneyMinor, formatNumber, percent } from '../lib/format'
-import { useFilterQuery } from '../components/Layout'
+import { useFilterQuery, useIsAdmin } from '../components/Layout'
 import { AnalyticsChart } from '../components/Chart'
 import { ActivityCalendarHeatmap, HourlyPunchcardHeatmap } from '../components/Heatmap'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
@@ -33,6 +33,7 @@ function DeltaPill({ value, suffix = '%', invert = false }: { value: number | nu
 
 export function OverviewPage() {
   const query = useFilterQuery()
+  const isAdmin = useIsAdmin()
   const [chartMode, setChartMode] = useState<'bar' | 'line'>('bar')
   const [heatTab, setHeatTab] = useState<'calendar' | 'punchcard'>('calendar')
 
@@ -81,10 +82,12 @@ export function OverviewPage() {
             <a className="button button-secondary button-md" href={`/api/v1/export/report.json?${query}`}>
               <FileJson size={15} />JSON
             </a>
-            <Button onClick={() => collect.mutate()} disabled={collect.isPending}>
-              <RefreshCw size={15} className={collect.isPending ? 'spin' : ''} />
-              {collect.isPending ? 'Collecting…' : 'Collect OpenCode'}
-            </Button>
+            {isAdmin && (
+              <Button onClick={() => collect.mutate()} disabled={collect.isPending}>
+                <RefreshCw size={15} className={collect.isPending ? 'spin' : ''} />
+                {collect.isPending ? 'Collecting…' : 'Collect OpenCode'}
+              </Button>
+            )}
           </>
         }
       />
@@ -157,7 +160,7 @@ export function OverviewPage() {
 
           {!hasData ? (
             <Card>
-              <EmptyState action={<Button onClick={() => collect.mutate()}><Zap size={16} />Connect local OpenCode</Button>} />
+              <EmptyState action={isAdmin ? <Button onClick={() => collect.mutate()}><Zap size={16} />Connect local OpenCode</Button> : <Link className="button button-primary button-md" to="/collectors"><Zap size={16} />Enroll a collector</Link>} />
             </Card>
           ) : (
             <div className="dashboard-grid">

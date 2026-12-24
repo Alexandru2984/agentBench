@@ -18,12 +18,12 @@ const (
 
 type liveBroker struct {
 	mu      sync.Mutex
-	clients map[string]map[chan []byte]struct{}
+	clients map[string]map[chan []byte]string // user -> stream -> auth session
 	total   int
 }
 
 func newLiveBroker() *liveBroker {
-	return &liveBroker{clients: make(map[string]map[chan []byte]struct{})}
+	return &liveBroker{clients: make(map[string]map[chan []byte]string)}
 }
 
 func (b *liveBroker) publish(userID string, payload any) {
@@ -45,7 +45,7 @@ func (b *liveBroker) publish(userID string, payload any) {
 	}
 }
 
-func (b *liveBroker) subscribe(userID string) (chan []byte, bool) {
+func (b *liveBroker) subscribe(userID, sessionID string) (chan []byte, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.total >= maxSSEClientsTotal || len(b.clients[userID]) >= maxSSEClientsPerUser {
@@ -53,9 +53,9 @@ func (b *liveBroker) subscribe(userID string) (chan []byte, bool) {
 	}
 	client := make(chan []byte, 4)
 	if b.clients[userID] == nil {
-		b.clients[userID] = make(map[chan []byte]struct{})
+		b.clients[userID] = make(map[chan []byte]string)
 	}
-	b.clients[userID][client] = struct{}{}
+	b.clients[userID][client] = sessionID
 	b.total++
 	return client, true
 }
@@ -76,14 +76,31 @@ func (b *liveBroker) unsubscribe(userID string, client chan []byte) {
 }
 
 func (b *liveBroker) disconnectUser(userID string) {
+	b.disconnectWhere(userID, func(string) bool { return true })
+}
+
+func (b *liveBroker) disconnectSession(userID, sessionID string) {
+	b.disconnectWhere(userID, func(owner string) bool { return owner == sessionID })
+}
+
+func (b *liveBroker) disconnectOtherSessions(userID, keepSessionID string) {
+	b.disconnectWhere(userID, func(owner string) bool { return owner != keepSessionID })
+}
+
+func (b *liveBroker) disconnectWhere(userID string, match func(sessionID string) bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	userClients := b.clients[userID]
-	for client := range userClients {
-		close(client)
-		b.total--
+	for client, sessionID := range userClients {
+		if match(sessionID) {
+			close(client)
+			delete(userClients, client)
+			b.total--
+		}
 	}
-	delete(b.clients, userID)
+	if len(userClients) == 0 {
+		delete(b.clients, userID)
+	}
 }
 
 func (b *liveBroker) closeAll() {
@@ -104,8 +121,9 @@ func (s *Server) live(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, "stream_unavailable", "Streaming is unavailable")
 		return
 	}
-	userID := currentIdentity(c).User.ID
-	client, allowed := s.sse.subscribe(userID)
+	identity := currentIdentity(c)
+	userID := identity.User.ID
+	client, allowed := s.sse.subscribe(userID, identity.SessionID)
 	if !allowed {
 		respondError(c, http.StatusTooManyRequests, "too_many_streams", "Too many concurrent live streams; close unused tabs or rely on polling fallback")
 		return
@@ -124,6 +142,11 @@ func (s *Server) live(c *gin.Context) {
 		case <-c.Request.Context().Done():
 			return
 		case <-heartbeat.C:
+			// The cookie is only checked when the stream opens. Re-check so an
+			// expired or revoked session cannot keep receiving updates.
+			if active, err := s.auth.SessionActive(c.Request.Context(), identity.SessionID); err == nil && !active {
+				return
+			}
 			fmt.Fprint(c.Writer, ": heartbeat\n\n")
 			flusher.Flush()
 		case payload, ok := <-client:

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/argon2"
 )
@@ -23,6 +22,38 @@ const (
 )
 
 var ErrInvalidCredentials = errors.New("invalid credentials")
+
+// Every Argon2id evaluation reserves 64 MiB. Bounding concurrency keeps a burst
+// of sign-in attempts from exhausting the service memory limit.
+const maxConcurrentHashes = 3
+
+var hashSlots = make(chan struct{}, maxConcurrentHashes)
+
+func withHashSlot(ctx context.Context, work func()) error {
+	select {
+	case hashSlots <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-hashSlots }()
+	work()
+	return nil
+}
+
+func hashPassword(ctx context.Context, password string) (string, error) {
+	var hash string
+	var hashErr error
+	if err := withHashSlot(ctx, func() { hash, hashErr = HashPassword(password) }); err != nil {
+		return "", err
+	}
+	return hash, hashErr
+}
+
+func verifyPassword(ctx context.Context, encoded, password string) (bool, error) {
+	valid := false
+	err := withHashSlot(ctx, func() { valid = VerifyPassword(encoded, password) })
+	return valid, err
+}
 
 type User struct {
 	ID       string `json:"id"`
@@ -41,11 +72,35 @@ type Identity struct {
 	HostID      string
 }
 
-type Service struct {
-	db *pgxpool.Pool
+// RetentionDefaults seeds the settings row of every newly created account.
+type RetentionDefaults struct {
+	ResourceDays  int
+	EventDays     int
+	AggregateDays int
 }
 
-func New(db *pgxpool.Pool) *Service { return &Service{db: db} }
+type Service struct {
+	db        *pgxpool.Pool
+	retention RetentionDefaults
+}
+
+func New(db *pgxpool.Pool, retention RetentionDefaults) *Service {
+	if retention.ResourceDays <= 0 {
+		retention.ResourceDays = 7
+	}
+	if retention.EventDays <= 0 {
+		retention.EventDays = 90
+	}
+	if retention.AggregateDays <= 0 {
+		retention.AggregateDays = 400
+	}
+	return &Service{db: db, retention: retention}
+}
+
+func (s *Service) createSettings(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO settings(user_id,retention_resource_days,retention_event_days,retention_aggregate_days) VALUES($1,$2,$3,$4)`, userID, s.retention.ResourceDays, s.retention.EventDays, s.retention.AggregateDays)
+	return err
+}
 
 func HashPassword(password string) (string, error) {
 	if len(password) < 12 || len(password) > 1024 {
@@ -76,29 +131,43 @@ func VerifyPassword(encoded, password string) bool {
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
+// Bootstrap creates the first owner. The transaction-scoped advisory lock makes
+// the "no users yet" check and the insert atomic across concurrent requests.
 func (s *Service) Bootstrap(ctx context.Context, email, password string) (User, bool, error) {
-	var count int
-	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count); err != nil {
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists); err != nil {
 		return User{}, false, err
 	}
-	if count > 0 {
+	if exists {
 		return User{}, false, nil
 	}
-	hash, err := HashPassword(password)
+	hash, err := hashPassword(ctx, password)
 	if err != nil {
 		return User{}, false, err
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return User{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('agentbench.bootstrap'))`); err != nil {
+		return User{}, false, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists); err != nil {
+		return User{}, false, err
+	}
+	if exists {
+		return User{}, false, nil
 	}
 	var user User
-	err = s.db.QueryRow(ctx, `INSERT INTO users(email,password_hash) VALUES($1,$2) RETURNING id,email,role,locale,timezone`, strings.ToLower(strings.TrimSpace(email)), hash).Scan(&user.ID, &user.Email, &user.Role, &user.Locale, &user.Timezone)
+	err = tx.QueryRow(ctx, `INSERT INTO users(email,password_hash,role) VALUES($1,$2,'owner') RETURNING id,email,role,locale,timezone`, strings.ToLower(strings.TrimSpace(email)), hash).Scan(&user.ID, &user.Email, &user.Role, &user.Locale, &user.Timezone)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return User{}, false, nil
-		}
 		return User{}, false, err
 	}
-	_, _ = s.db.Exec(ctx, `INSERT INTO settings(user_id) VALUES($1)`, user.ID)
-	return user, true, nil
+	if err := s.createSettings(ctx, tx, user.ID); err != nil {
+		return User{}, false, err
+	}
+	return user, true, tx.Commit(ctx)
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (Identity, string, error) {
@@ -113,12 +182,19 @@ func (s *Service) LoginWithMeta(ctx context.Context, email, password, userAgent,
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// A real Argon2 invocation keeps unknown-account timing comparable.
-			_ = VerifyPassword("$argon2id$v=19$m=65536,t=3,p=2$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", password)
+			if _, err := verifyPassword(ctx, "$argon2id$v=19$m=65536,t=3,p=2$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", password); err != nil {
+				return Identity{}, "", err
+			}
 			return Identity{}, "", ErrInvalidCredentials
 		}
 		return Identity{}, "", err
 	}
-	if !active || !VerifyPassword(hash, password) {
+	// Always verify first so a disabled account is not distinguishable by timing.
+	valid, err := verifyPassword(ctx, hash, password)
+	if err != nil {
+		return Identity{}, "", err
+	}
+	if !valid || !active {
 		_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'login_failed')`, user.ID)
 		return Identity{}, "", ErrInvalidCredentials
 	}
@@ -134,12 +210,7 @@ func (s *Service) createSession(ctx context.Context, user User, userAgent, ipPre
 	if err != nil {
 		return Identity{}, "", err
 	}
-	if len(userAgent) > 240 {
-		userAgent = userAgent[:240]
-	}
-	if len(ipPrefix) > 64 {
-		ipPrefix = ipPrefix[:64]
-	}
+	userAgent, ipPrefix = truncateUTF8(userAgent, 240), truncateUTF8(ipPrefix, 64)
 	identity := Identity{User: user, CSRFToken: csrf, ExpiresAt: time.Now().Add(SessionDuration)}
 	tokenHash := sha256.Sum256([]byte(token))
 	csrfHash := sha256.Sum256([]byte(csrf))
@@ -202,7 +273,7 @@ func (s *Service) RevokeOtherSessions(ctx context.Context, userID, currentSessio
 }
 
 func (s *Service) CreateUser(ctx context.Context, email, password, role string) (User, error) {
-	hash, err := HashPassword(password)
+	hash, err := hashPassword(ctx, password)
 	if err != nil {
 		return User{}, err
 	}
@@ -216,7 +287,7 @@ func (s *Service) CreateUser(ctx context.Context, email, password, role string) 
 	if err != nil {
 		return User{}, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO settings(user_id) VALUES($1)`, user.ID); err != nil {
+	if err := s.createSettings(ctx, tx, user.ID); err != nil {
 		return User{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -234,6 +305,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Identity, err
 	var active bool
 	var csrfHash []byte
 	err := s.db.QueryRow(ctx, `SELECT s.id,s.csrf_hash,s.expires_at,u.id,u.email,u.role,u.locale,u.timezone,u.active FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()`, hash[:]).Scan(&identity.SessionID, &csrfHash, &identity.ExpiresAt, &identity.User.ID, &identity.User.Email, &identity.User.Role, &identity.User.Locale, &identity.User.Timezone, &active)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		// A database outage must not look like an expired session.
+		return Identity{}, err
+	}
 	if err != nil || !active {
 		return Identity{}, ErrInvalidCredentials
 	}
@@ -277,10 +352,14 @@ func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, n
 	if err := s.db.QueryRow(ctx, `SELECT password_hash FROM users WHERE id=$1`, userID).Scan(&hash); err != nil {
 		return err
 	}
-	if !VerifyPassword(hash, currentPassword) {
+	valid, err := verifyPassword(ctx, hash, currentPassword)
+	if err != nil {
+		return err
+	}
+	if !valid {
 		return ErrInvalidCredentials
 	}
-	newHash, err := HashPassword(newPassword)
+	newHash, err := hashPassword(ctx, newPassword)
 	if err != nil {
 		return err
 	}
@@ -308,8 +387,11 @@ func (s *Service) AuthenticateCollector(ctx context.Context, token string) (Iden
 	hash := sha256.Sum256([]byte(token))
 	var identity Identity
 	err := s.db.QueryRow(ctx, `SELECT c.id,c.user_id,c.host_id FROM collectors c JOIN users u ON u.id=c.user_id WHERE c.token_hash=$1 AND c.enabled AND c.revoked_at IS NULL AND u.active`, hash[:]).Scan(&identity.CollectorID, &identity.User.ID, &identity.HostID)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return Identity{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return Identity{}, err
 	}
 	return identity, nil
 }
@@ -326,8 +408,42 @@ func (s *Service) EnrollCollector(ctx context.Context, userID, hostID, name stri
 }
 
 func (s *Service) CleanExpired(ctx context.Context) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at<now()`)
+	if _, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at<now()`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(ctx, `DELETE FROM password_resets WHERE expires_at<now()`)
 	return err
+}
+
+// SessionActive reports whether a session may still hold a long-lived stream.
+func (s *Service) SessionActive(ctx context.Context, sessionID string) (bool, error) {
+	var active bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_sessions a JOIN users u ON u.id=a.user_id WHERE a.id=$1 AND a.expires_at>now() AND u.active)`, sessionID).Scan(&active)
+	return active, err
+}
+
+// ConfirmPassword re-authenticates a signed-in user before a sensitive action.
+func (s *Service) ConfirmPassword(ctx context.Context, userID, password string) error {
+	var hash string
+	if err := s.db.QueryRow(ctx, `SELECT password_hash FROM users WHERE id=$1 AND active`, userID).Scan(&hash); err != nil {
+		return err
+	}
+	valid, err := verifyPassword(ctx, hash, password)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+func truncateUTF8(value string, maximum int) string {
+	value = strings.ToValidUTF8(value, "")
+	if len(value) <= maximum {
+		return value
+	}
+	return strings.ToValidUTF8(value[:maximum], "")
 }
 
 func randomToken(size int) (string, error) {

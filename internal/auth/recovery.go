@@ -42,7 +42,7 @@ func (s *Service) ResetPasswordWithUser(ctx context.Context, token, newPassword 
 	if len(token) < 32 || len(token) > 128 {
 		return "", ErrInvalidCredentials
 	}
-	newHash, err := HashPassword(newPassword)
+	newHash, err := hashPassword(ctx, newPassword)
 	if err != nil {
 		return "", err
 	}

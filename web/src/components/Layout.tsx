@@ -58,6 +58,7 @@ export const useApp = () => {
   return value
 }
 export const useFilterQuery = () => useApp().query
+export const useIsAdmin = () => ['owner', 'admin'].includes(useApp().user.role)
 
 type Theme = 'dark' | 'light' | 'system'
 function applyTheme(theme: Theme) {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -19,17 +20,26 @@ func (s *Server) requestPasswordReset(c *gin.Context) {
 		c.JSON(http.StatusAccepted, gin.H{"accepted": true, "message": "If the account exists and recovery email is configured, reset instructions will be sent."})
 		return
 	}
-	_, token, err := s.auth.CreatePasswordReset(c.Request.Context(), input.Email)
-	if err != nil {
-		respondError(c, http.StatusInternalServerError, "recovery_failed", "Unable to process the request")
-		return
-	}
-	if token != "" && s.cfg.ResendAPIKey != "" {
-		if err := s.notifier.SendPasswordReset(c.Request.Context(), input.Email, s.cfg.PublicURL+"/reset-password?token="+token); err != nil {
-			s.logger.Error("password reset email failed", "error", err)
-		}
+	// Work happens after the response so timing does not reveal whether the
+	// account exists or whether an email was sent.
+	if s.cfg.ResendAPIKey != "" {
+		s.background(func(ctx context.Context) { s.deliverPasswordReset(ctx, input.Email) })
 	}
 	c.JSON(http.StatusAccepted, gin.H{"accepted": true, "message": "If the account exists and recovery email is configured, reset instructions will be sent."})
+}
+
+func (s *Server) deliverPasswordReset(ctx context.Context, email string) {
+	_, token, err := s.auth.CreatePasswordReset(ctx, email)
+	if err != nil {
+		s.logger.Error("password reset creation failed", "error", err)
+		return
+	}
+	if token == "" {
+		return
+	}
+	if err := s.notifier.SendPasswordReset(ctx, email, s.cfg.PublicURL+"/reset-password#token="+token); err != nil {
+		s.logger.Error("password reset email failed", "error", err)
+	}
 }
 
 func (s *Server) confirmPasswordReset(c *gin.Context) {
