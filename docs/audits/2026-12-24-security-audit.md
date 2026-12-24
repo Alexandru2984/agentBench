@@ -13,7 +13,7 @@
 
 - **Evidence:** the live site sends no HSTS, COOP or CORP header, its request IDs end in the literal `-000000` described in F-07 of the previous audit, `/api/v1/budgets` returns 404, and `bin/agentbench` contains none of the 0.2.0 table names. The database has migrations 001 to 005.
 - **Impact:** F-01 to F-08 of the previous audit (validation bypass, administrator-to-owner escalation, activity leak between tenants and others) are fixed in the source and still open on the live site.
-- **Status:** closed on 2026-12-25. Production runs 0.4.0 (`d8a6ffb`) with migrations 001 to 010. The live site sends HSTS, COOP and CORP, request IDs are random, and `/api/v1/budgets` asks for authentication.
+- **Status:** closed on 2026-12-25. Production runs 0.4.0 with migrations 001 to 010. The live site sends HSTS, COOP and CORP, request IDs are random, and `/api/v1/budgets` asks for authentication.
 
 ### [MEDIUM] O-02: no scheduled backup
 
