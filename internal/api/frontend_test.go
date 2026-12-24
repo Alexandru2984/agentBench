@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/Alexandru2984/agentbench/internal/auth"
 )
 
 func TestFrontendHTTPBehavior(t *testing.T) {
@@ -71,6 +73,46 @@ func TestFrontendHTTPBehavior(t *testing.T) {
 				t.Errorf("HEAD returned a body")
 			}
 		})
+	}
+}
+
+func TestLandingDocument(t *testing.T) {
+	server, httpServer := setupAPI(t)
+	server.cfg.PublicURL = "https://agentbench.example/"
+	server.assets = fstest.MapFS{
+		"index.html":   {Data: []byte("application shell")},
+		"welcome.html": {Data: []byte(`landing <link rel="canonical" href="__PUBLIC_URL__/">`)},
+		"robots.txt":   {Data: []byte("Sitemap: __PUBLIC_URL__/sitemap.xml")},
+	}
+	get := func(path string, cookie bool) (string, http.Header) {
+		request, _ := http.NewRequest(http.MethodGet, httpServer.URL+path, nil)
+		if cookie {
+			request.AddCookie(&http.Cookie{Name: auth.CookieName, Value: "anything"})
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		return string(body), response.Header
+	}
+	const landing = `landing <link rel="canonical" href="https://agentbench.example/">`
+	body, header := get("/", false)
+	if body != landing || header.Get("Vary") != "Cookie" || header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("anonymous root = %q, %v", body, header)
+	}
+	if body, header = get("/", true); body != "application shell" || header.Get("Vary") != "Cookie" {
+		t.Fatalf("signed-in root = %q, %v", body, header)
+	}
+	if body, _ = get("/welcome", true); body != landing {
+		t.Fatalf("welcome = %q", body)
+	}
+	if body, _ = get("/sessions", false); body != "application shell" {
+		t.Fatalf("application route = %q", body)
+	}
+	if body, _ = get("/robots.txt", false); body != "Sitemap: https://agentbench.example/sitemap.xml" {
+		t.Fatalf("robots = %q", body)
 	}
 }
 

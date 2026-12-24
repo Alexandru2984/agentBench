@@ -3,39 +3,41 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b1017" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#f6f8fb" media="(prefers-color-scheme: light)" />
-    <meta name="description" content="AgentBench is a self-hosted, privacy-first observability, analytics, budget guardrail and benchmarking platform for AI coding agents." />
+    <title>AgentBench: track what your AI coding agents use</title>
+    <!-- scripts/prerender.mjs keeps the landing block in welcome.html and drops
+         it from the application shell. The server fills in __PUBLIC_URL__. -->
+    <!--landing-->
+    <meta name="description" content="Self-hosted tracking for AI coding agents. See tokens, cost, sessions and benchmarks from Claude Code, OpenCode, Gemini CLI and Codex. No prompts stored." />
     <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="__PUBLIC_URL__/" />
     <meta property="og:site_name" content="AgentBench" />
-    <meta property="og:title" content="AgentBench — AI agent observability" />
-    <meta property="og:description" content="Measure tokens, sessions, heatmaps, budget guardrails, local resources, engineering outcomes and subscription value across your coding agents." />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://usage.micutu.com/welcome" />
-    <meta property="og:image" content="https://usage.micutu.com/og-card.svg" />
+    <meta property="og:url" content="__PUBLIC_URL__/" />
+    <meta property="og:title" content="Your agents are busy. Know what they’re doing." />
+    <meta property="og:description" content="Tokens, cost, sessions and benchmarks for AI coding agents, on your own server. No prompts or code stored." />
+    <meta property="og:image" content="__PUBLIC_URL__/img/social-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:locale" content="en_US" />
+    <meta property="og:image:alt" content="AgentBench overview with tokens per day and a month-end forecast" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="AgentBench — AI agent observability" />
-    <meta name="twitter:description" content="Self-hosted, privacy-first observability and benchmarking for OpenCode, Claude Code, Gemini CLI and Codex CLI." />
-    <meta name="twitter:image" content="https://usage.micutu.com/og-card.svg" />
-    <link rel="canonical" href="https://usage.micutu.com/welcome" />
-    <link rel="manifest" href="/site.webmanifest" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/favicon.svg" />
-    <title>AgentBench — AI agent observability</title>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "AgentBench",
         "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Linux, macOS, Windows",
-        "url": "https://usage.micutu.com/welcome",
-        "description": "Self-hosted, privacy-first observability, analytics, budget guardrails and benchmarking platform for AI coding agents."
+        "operatingSystem": "Linux",
+        "url": "__PUBLIC_URL__/",
+        "image": "__PUBLIC_URL__/img/social-card.png",
+        "description": "Self-hosted usage, cost and benchmark tracking for AI coding agents."
       }
     </script>
+    <!--/landing-->
+    <meta name="theme-color" content="#f5f7f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d1311" media="(prefers-color-scheme: dark)" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/img/apple-touch-icon.png" />
   </head>
   <body>
     <div id="root"></div>

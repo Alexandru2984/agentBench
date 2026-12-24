@@ -70,9 +70,11 @@ jobs:
       - run: npm run build
       - name: Verify SEO and PWA static assets
         run: |
-          for asset in dist/index.html dist/robots.txt dist/sitemap.xml dist/site.webmanifest dist/og-card.svg dist/favicon.svg; do
-            test -s "$asset"
+          for asset in index.html welcome.html robots.txt sitemap.xml site.webmanifest favicon.svg img/social-card.png img/apple-touch-icon.png; do
+            test -s "dist/$asset"
           done
+          grep -q '<h1>' dist/welcome.html
+          grep -q 'noindex' dist/index.html
       - run: npm audit --omit=dev --audit-level=high
   e2e:
     runs-on: ubuntu-latest

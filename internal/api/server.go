@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -374,10 +376,27 @@ func (s *Server) spa(c *gin.Context) {
 		respondError(c, http.StatusNotFound, "not_found", "Frontend asset not found")
 		return
 	}
+	// Visitors without a session get the landing page as complete HTML; everyone
+	// else gets the application shell. Older builds have only the shell.
+	landing := assetPath == "welcome"
+	if c.Request.URL.Path == "/" {
+		c.Header("Vary", "Cookie")
+		_, err := c.Cookie(auth.CookieName)
+		landing = err != nil
+	}
+	if landing {
+		if _, err := fs.Stat(s.assets, "welcome.html"); err == nil {
+			assetPath = "welcome.html"
+		}
+	}
 	if data, err := fs.ReadFile(s.assets, assetPath); err == nil {
+		switch assetPath {
+		case "index.html", "welcome.html", "robots.txt", "sitemap.xml":
+			data = bytes.ReplaceAll(data, []byte("__PUBLIC_URL__"), []byte(html.EscapeString(strings.TrimRight(s.cfg.PublicURL, "/"))))
+		}
 		if strings.HasPrefix(assetPath, "assets/") {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		} else if assetPath == "index.html" {
+		} else if strings.HasSuffix(assetPath, ".html") {
 			c.Header("Cache-Control", "no-cache")
 		} else {
 			c.Header("Cache-Control", "public, max-age=300")

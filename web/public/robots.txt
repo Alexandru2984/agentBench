@@ -1,25 +1,4 @@
 User-agent: *
-Allow: /welcome
-Allow: /og-card.svg
-Allow: /site.webmanifest
 Disallow: /api/
-Disallow: /login
-Disallow: /reset-password
-Disallow: /live
-Disallow: /sessions
-Disallow: /analytics
-Disallow: /projects
-Disallow: /resources
-Disallow: /quality
-Disallow: /benchmarks
-Disallow: /subscriptions
-Disallow: /budgets
-Disallow: /quotas
-Disallow: /pricing
-Disallow: /collectors
-Disallow: /integrations
-Disallow: /imports
-Disallow: /settings
-Disallow: /admin
 
-Sitemap: https://usage.micutu.com/sitemap.xml
+Sitemap: __PUBLIC_URL__/sitemap.xml

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { outputDir } from './env'
+import { outputDir, port } from './env'
 
 test('root, assets, SPA navigation and authenticated dashboard work in a real browser', async ({ page }, testInfo) => {
   const consoleErrors: string[] = []
@@ -58,4 +58,21 @@ test('root, assets, SPA navigation and authenticated dashboard work in a real br
   expect(consoleErrors).toEqual([])
   expect(failedRequests).toEqual([])
   expect(badResponses).toEqual([])
+})
+
+test('the landing page is readable without scripts and private pages are not indexed', async ({ browser, request }) => {
+  const visitor = await browser.newContext({ javaScriptEnabled: false })
+  const page = await visitor.newPage()
+  await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Your agents are busy/)
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `http://127.0.0.1:${port}/`)
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'index, follow')
+  const card = await request.get(new URL((await page.locator('meta[property="og:image"]').getAttribute('content'))!).pathname)
+  expect(card.headers()['content-type']).toBe('image/png')
+  await page.goto('/login')
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow')
+  await visitor.close()
+
+  expect(await (await request.get('/robots.txt')).text()).toContain(`Sitemap: http://127.0.0.1:${port}/sitemap.xml`)
+  expect(await (await request.get('/sitemap.xml')).text()).toContain(`<loc>http://127.0.0.1:${port}/</loc>`)
 })
