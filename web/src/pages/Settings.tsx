@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, CheckCheck, KeyRound, Laptop, LogOut, Plus, Save, ShieldAlert, Trash2, UserCog } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, deleteRequest, jsonBody, patchBody, setCSRFToken } from '../lib/api'
-import { formatDate, setDisplayTimezone } from '../lib/format'
-import { useI18n, type Locale } from '../lib/i18n'
+import { formatDate, setDisplayTimezone, timezoneOptions } from '../lib/format'
+import { useI18n } from '../lib/i18n'
 import { useApp } from '../components/Layout'
 import { Badge, Button, Card, DataTable, Dialog, Field, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { AuthSessionInfo, User } from '../lib/types'
@@ -39,11 +39,13 @@ function summarizeUA(ua: string): string {
 
 export function SettingsPage() {
   const client = useQueryClient()
-  const { setUser } = useApp()
+  const { user, setUser } = useApp()
   const { setLocale } = useI18n()
   const navigate = useNavigate()
   const [tab, setTab] = useState('preferences')
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteScope, setDeleteScope] = useState('project')
+  const [deleteError, setDeleteError] = useState('')
   const [message, setMessage] = useState('')
 
   const { data } = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') })
@@ -52,12 +54,20 @@ export function SettingsPage() {
   const { data: authSessions } = useQuery({ queryKey: ['auth-sessions'], queryFn: () => api<{ items: AuthSessionInfo[]; privacy_note: string }>('/auth/sessions') })
 
   const save = useMutation({
-    mutationFn: (body: unknown) => api('/settings', patchBody(body)),
-    onSuccess: () => { setMessage('Settings saved.'); void client.invalidateQueries({ queryKey: ['settings'] }) },
+    mutationFn: (body: Partial<Settings> & Pick<Settings, 'locale' | 'timezone'>) => api('/settings', patchBody(body)),
+    onSuccess: (_, body) => {
+      setLocale(body.locale)
+      setDisplayTimezone(body.timezone)
+      setUser({ ...user, locale: body.locale, timezone: body.timezone })
+      setMessage('Settings saved.')
+      void client.invalidateQueries()
+    },
+    onError: (error) => setMessage(error.message),
   })
   const retention = useMutation({
-    mutationFn: () => api('/retention/run', jsonBody({})),
-    onSuccess: (result) => setMessage(`Retention completed: ${JSON.stringify(result)}`),
+    mutationFn: () => api<{ events_deleted: number; resource_deleted: number; aggregates_deleted: number }>('/retention/run', jsonBody({})),
+    onSuccess: (result) => setMessage(`Retention completed: ${result.events_deleted} events rolled up, ${result.resource_deleted} resource samples and ${result.aggregates_deleted} daily aggregates removed.`),
+    onError: (error) => setMessage(error.message),
   })
   const password = useMutation({
     mutationFn: (body: unknown) => api('/auth/password', jsonBody(body)),
@@ -81,33 +91,32 @@ export function SettingsPage() {
     onSuccess: (res) => { setMessage(`Revoked ${res.revoked} other active session(s).`); void client.invalidateQueries({ queryKey: ['auth-sessions'] }); void client.invalidateQueries({ queryKey: ['security-events'] }) },
   })
   const deletion = useMutation({
-    mutationFn: (body: unknown) => api('/data', { method: 'DELETE', body: JSON.stringify(body) }),
-    onSuccess: (_, body) => {
-      setDeleteOpen(false)
-      if ((body as { scope: string }).scope === 'all') {
+    mutationFn: (body: unknown) => api<{ account_deleted?: boolean }>('/data', { method: 'DELETE', body: JSON.stringify(body) }),
+    onSuccess: (result) => {
+      closeDelete()
+      if (result.account_deleted) {
         setUser(null)
         navigate('/welcome')
       } else {
-        setMessage('Scoped data deleted.')
+        setMessage('The selected data was deleted.')
         void client.invalidateQueries()
       }
     },
-    onError: (error) => setMessage(error.message),
+    onError: (error) => setDeleteError(error.message),
   })
 
   const submitSettings = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const raw = Object.fromEntries(new FormData(event.currentTarget).entries())
     save.mutate({
-      ...raw,
+      locale: raw.locale === 'ro' ? 'ro' : 'en',
+      timezone: String(raw.timezone),
       retention_resource_days: Number(raw.retention_resource_days),
       retention_event_days: Number(raw.retention_event_days),
       retention_aggregate_days: Number(raw.retention_aggregate_days),
       anonymize_projects: raw.anonymize_projects === 'on',
       email_enabled: raw.email_enabled === 'on',
     })
-    setLocale(String(raw.locale) as Locale)
-    setDisplayTimezone(String(raw.timezone))
   }
 
   const submitPassword = (event: FormEvent<HTMLFormElement>) => {
@@ -118,6 +127,12 @@ export function SettingsPage() {
       return
     }
     password.mutate({ current_password: raw.current_password, new_password: raw.new_password })
+  }
+
+  const closeDelete = () => {
+    setDeleteOpen(false)
+    setDeleteError('')
+    setDeleteScope('project')
   }
 
   const submitDelete = (event: FormEvent<HTMLFormElement>) => {
@@ -162,8 +177,7 @@ export function SettingsPage() {
                 </Field>
                 <Field label="Timezone">
                   <select name="timezone" defaultValue={data.timezone}>
-                    <option value="UTC">UTC</option>
-                    <option value="Europe/Bucharest">Europe/Bucharest</option>
+                    {timezoneOptions(data.timezone).map((zone) => <option key={zone} value={zone}>{zone}</option>)}
                   </select>
                 </Field>
               </div>
@@ -270,36 +284,43 @@ export function SettingsPage() {
       {tab === 'privacy' && (
         <div className="dashboard-grid">
           <Card title="Retention">
-            <p className="section-description">Detailed eligible events are rolled into daily aggregates before expiration. Cleanup is bounded to 5,000-row batches and affects only AgentBench-owned rows.</p>
+            <p className="section-description">Detailed eligible events are rolled into daily aggregates before expiration. This runs automatically every hour for whole expired days, and affects only AgentBench-owned rows.</p>
             <Button onClick={() => retention.mutate()} disabled={retention.isPending}>Run retention now</Button>
             <Notice>Original agent session files are never deleted or modified. Previously created backups retain deleted telemetry until their separate expiration.</Notice>
           </Card>
           <Card title={<span><ShieldAlert size={16} />Delete data</span>}>
-            <p className="section-description">Delete a project, host, integration or your entire account. This action requires explicit confirmation.</p>
+            <p className="section-description">{user.role === 'owner' ? 'Delete a project, host, integration or all workspace data. The owner account itself is kept.' : 'Delete a project, host, integration or your entire account.'} This action requires explicit confirmation.</p>
             <Button variant="danger" onClick={() => setDeleteOpen(true)}><Trash2 size={15} />Delete scoped data</Button>
           </Card>
         </div>
       )}
 
-      <Dialog open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Confirm permanent deletion">
+      <Dialog open={deleteOpen} onClose={closeDelete} title="Confirm permanent deletion">
         <form className="form-grid" onSubmit={submitDelete}>
           <Field label="Scope">
-            <select name="scope">
+            <select name="scope" value={deleteScope} onChange={(event) => { setDeleteScope(event.target.value); setDeleteError('') }}>
               <option value="project">Project and associations</option>
               <option value="host">Host and its telemetry</option>
               <option value="integration">Integration source and sessions</option>
-              <option value="all">Entire account and all owned data</option>
+              <option value="all">{user.role === 'owner' ? 'All workspace data (keeps the owner account)' : 'Entire account and all owned data'}</option>
             </select>
           </Field>
-          <Field label="Project/host UUID or integration source ID" hint="Leave blank only for entire-account deletion.">
-            <input name="id" />
-          </Field>
+          {deleteScope === 'all' ? (
+            <Field label="Current password">
+              <input name="password" type="password" autoComplete="current-password" required />
+            </Field>
+          ) : (
+            <Field label={deleteScope === 'integration' ? 'Integration source ID' : `${deleteScope === 'host' ? 'Host' : 'Project'} UUID`}>
+              <input name="id" required />
+            </Field>
+          )}
           <Field label="Type DELETE to confirm">
             <input name="confirmation" required pattern="DELETE" autoComplete="off" />
           </Field>
+          {deleteError && <div className="form-error" role="alert">{deleteError}</div>}
           <div className="dialog-actions">
-            <Button type="button" variant="secondary" onClick={() => setDeleteOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="danger">Permanently delete</Button>
+            <Button type="button" variant="secondary" onClick={closeDelete}>Cancel</Button>
+            <Button type="submit" variant="danger" disabled={deletion.isPending}>Permanently delete</Button>
           </div>
         </form>
       </Dialog>

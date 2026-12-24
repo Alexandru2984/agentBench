@@ -1,11 +1,13 @@
 package api
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/Alexandru2984/agentbench/internal/auth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -24,6 +26,9 @@ func (s *Server) listNotifications(c *gin.Context) {
 		if err := rows.Scan(&id, &severity, &title, &message, &read, &created); err == nil {
 			items = append(items, gin.H{"id": id, "severity": severity, "title": title, "message": message, "read_at": read, "created_at": created})
 		}
+	}
+	if s.rowsFailed(c, rows) {
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
@@ -72,13 +77,18 @@ func (s *Server) updateSettings(c *gin.Context) {
 		AnonymizeProjects      bool   `json:"anonymize_projects"`
 		EmailEnabled           bool   `json:"email_enabled"`
 		Locale                 string `json:"locale" binding:"required,oneof=en ro"`
-		Timezone               string `json:"timezone" binding:"required,oneof=UTC Europe/Bucharest"`
+		Timezone               string `json:"timezone" binding:"required,max=64"`
 	}
-	if err := decodeStrict(c, &input, 16<<10); err != nil {
-		respondError(c, http.StatusBadRequest, "validation_error", "Invalid settings")
+	if err := decodeStrict(c, &input, 16<<10); err != nil || userTimezone(input.Timezone) != input.Timezone {
+		respondError(c, http.StatusBadRequest, "validation_error", "Invalid settings; the timezone must be an IANA name such as Europe/Bucharest")
 		return
 	}
 	identity := currentIdentity(c)
+	var knownZone bool
+	if err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=$1)`, input.Timezone).Scan(&knownZone); err != nil || !knownZone {
+		respondError(c, http.StatusBadRequest, "validation_error", "The database does not support this timezone")
+		return
+	}
 	tx, err := s.store.Pool.Begin(c.Request.Context())
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to update settings")
@@ -110,49 +120,12 @@ func (s *Server) runRetention(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-func (s *Server) applyRetention(ctx context.Context, userID string) (map[string]any, error) {
-	var resourceDays, eventDays, aggregateDays int
-	var tz string
-	if err := s.store.Pool.QueryRow(ctx, `SELECT s.retention_resource_days,s.retention_event_days,s.retention_aggregate_days,u.timezone FROM settings s JOIN users u ON u.id=s.user_id WHERE s.user_id=$1`, userID).Scan(&resourceDays, &eventDays, &aggregateDays, &tz); err != nil {
-		return nil, err
-	}
-	zone := userTimezone(tz)
-	result := map[string]any{"resource_deleted": 0, "events_deleted": 0, "aggregates_deleted": 0, "batch_limit": 5000}
-	// Aggregate detailed events before expiring them. Unknown values remain NULL.
-	_, err := s.store.Pool.Exec(ctx, `INSERT INTO daily_usage(user_id,day,host_id,project_id,harness,provider,model,source,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,steps,harness_cost_micros,data_quality) SELECT user_id,(observed_at AT TIME ZONE '`+zone+`')::date,host_id,project_id,harness,coalesce(provider,''),coalesce(model,''),'event-rollup',sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),sum(request_count),sum(harness_cost_micros),'calculated' FROM usage_events WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) AND source<>'opencode-api' GROUP BY user_id,(observed_at AT TIME ZONE '`+zone+`')::date,host_id,project_id,harness,provider,model ON CONFLICT(user_id,day,source,harness,provider,model,host_id,project_id) DO UPDATE SET input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cache_read_tokens=EXCLUDED.cache_read_tokens,cache_write_tokens=EXCLUDED.cache_write_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,steps=EXCLUDED.steps,harness_cost_micros=EXCLUDED.harness_cost_micros,updated_at=now()`, userID, eventDays)
-	if err != nil {
-		return result, err
-	}
-	for _, job := range []struct {
-		name  string
-		query string
-		days  int
-	}{
-		{"resource_deleted", `DELETE FROM resource_samples WHERE id IN (SELECT id FROM resource_samples WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) LIMIT 5000)`, resourceDays},
-		{"events_deleted", `DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events WHERE user_id=$1 AND observed_at<now()-make_interval(days => $2::int) AND source<>'opencode-api' LIMIT 5000)`, eventDays},
-		{"aggregates_deleted", `DELETE FROM daily_usage WHERE id IN (SELECT id FROM daily_usage WHERE user_id=$1 AND day<current_date-make_interval(days => $2::int) LIMIT 5000)`, aggregateDays},
-	} {
-		deleted := 0
-		for batch := 0; batch < 20; batch++ {
-			command, err := s.store.Pool.Exec(ctx, job.query, userID, job.days)
-			if err != nil {
-				return result, err
-			}
-			deleted += int(command.RowsAffected())
-			if command.RowsAffected() < 5000 {
-				break
-			}
-		}
-		result[job.name] = deleted
-	}
-	return result, nil
-}
-
 func (s *Server) deleteData(c *gin.Context) {
 	var input struct {
 		Scope        string `json:"scope" binding:"required,oneof=project host integration all"`
 		ID           string `json:"id" binding:"max=256"`
 		Confirmation string `json:"confirmation" binding:"required,eq=DELETE"`
+		Password     string `json:"password" binding:"max=1024"`
 	}
 	if err := decodeStrict(c, &input, 16<<10); err != nil {
 		respondError(c, http.StatusBadRequest, "confirmation_required", "Specify scope and confirmation=DELETE")
@@ -161,6 +134,10 @@ func (s *Server) deleteData(c *gin.Context) {
 	identity := currentIdentity(c)
 	if input.Scope != "all" && input.ID == "" {
 		respondError(c, http.StatusBadRequest, "validation_error", "A project, host or integration identifier is required")
+		return
+	}
+	if input.Scope == "all" {
+		s.deleteEverything(c, identity, input.Password)
 		return
 	}
 	var err error
@@ -208,8 +185,18 @@ func (s *Server) deleteData(c *gin.Context) {
 		}
 	case "integration":
 		var totalAffected int64
+		tx, beginErr := s.store.Pool.Begin(c.Request.Context())
+		if beginErr != nil {
+			err = beginErr
+			break
+		}
+		defer func() { _ = tx.Rollback(c.Request.Context()) }()
 		for _, query := range []string{`DELETE FROM usage_events WHERE user_id=$1 AND source=$2`, `DELETE FROM daily_usage WHERE user_id=$1 AND source=$2`, `DELETE FROM agent_sessions WHERE user_id=$1 AND source=$2`} {
-			command, execErr := s.store.Pool.Exec(c.Request.Context(), query, identity.User.ID, input.ID)
+			sourceID := input.ID
+			if strings.HasPrefix(query, `DELETE FROM agent_sessions`) {
+				sourceID = sessionSource(input.ID)
+			}
+			command, execErr := tx.Exec(c.Request.Context(), query, identity.User.ID, sourceID)
 			if execErr != nil {
 				err = execErr
 				break
@@ -220,8 +207,9 @@ func (s *Server) deleteData(c *gin.Context) {
 			respondError(c, http.StatusNotFound, "not_found", "No owned data matched the integration source")
 			return
 		}
-	case "all":
-		_, err = s.store.Pool.Exec(c.Request.Context(), `DELETE FROM users WHERE id=$1`, identity.User.ID)
+		if err == nil {
+			err = tx.Commit(c.Request.Context())
+		}
 	default:
 		err = fmt.Errorf("unsupported deletion scope")
 	}
@@ -229,10 +217,61 @@ func (s *Server) deleteData(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, "deletion_failed", "Unable to delete the selected data")
 		return
 	}
-	if input.Scope == "all" {
+	c.JSON(http.StatusOK, gin.H{"deleted": true, "scope": input.Scope, "backup_note": "Previously created backups may retain deleted telemetry until their own expiration."})
+}
+
+// ownedTables lists every table a workspace purge clears. Children cascade.
+var ownedTables = []string{"usage_events", "agent_sessions", "daily_usage", "resource_samples", "git_snapshots", "quality_reports", "benchmark_runs", "benchmark_definitions", "quota_snapshots", "subscriptions", "pricing_rates", "budget_rules", "saved_views", "imports", "notifications", "projects", "collectors", "hosts"}
+
+// deleteEverything removes a member account, or purges the workspace of the
+// owner. The owner row always survives: removing it would leave the instance
+// without an owner and reopen first-owner creation to whoever arrives next.
+func (s *Server) deleteEverything(c *gin.Context, identity auth.Identity, password string) {
+	ctx := c.Request.Context()
+	if !s.limiter.allow("reauth:"+identity.User.ID, 5, 10*time.Minute) {
+		respondError(c, http.StatusTooManyRequests, "rate_limited", "Too many confirmation attempts; try again later")
+		return
+	}
+	if err := s.auth.ConfirmPassword(ctx, identity.User.ID, password); err != nil {
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			respondError(c, http.StatusForbidden, "password_required", "Your current password is required to delete everything")
+			return
+		}
+		respondError(c, http.StatusServiceUnavailable, "deletion_failed", "Unable to confirm your password right now")
+		return
+	}
+	accountDeleted := identity.User.Role != "owner"
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "deletion_failed", "Unable to delete the selected data")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if accountDeleted {
+		_, err = tx.Exec(ctx, `DELETE FROM users WHERE id=$1 AND role<>'owner'`, identity.User.ID)
+	} else {
+		for _, table := range ownedTables {
+			if _, err = tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id=$1`, identity.User.ID); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			_, err = tx.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'workspace_purged')`, identity.User.ID)
+		}
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		s.logger.Error("workspace deletion failed", "error", err)
+		respondError(c, http.StatusInternalServerError, "deletion_failed", "Unable to delete the selected data")
+		return
+	}
+	if accountDeleted {
+		s.sse.disconnectUser(identity.User.ID)
 		s.clearSessionCookie(c)
 	}
-	c.JSON(http.StatusOK, gin.H{"deleted": true, "scope": input.Scope, "backup_note": "Previously created backups may retain deleted telemetry until their own expiration."})
+	c.JSON(http.StatusOK, gin.H{"deleted": true, "scope": "all", "account_deleted": accountDeleted, "backup_note": "Previously created backups may retain deleted telemetry until their own expiration."})
 }
 
 func (s *Server) listUsers(c *gin.Context) {
@@ -250,6 +289,9 @@ func (s *Server) listUsers(c *gin.Context) {
 		if err := rows.Scan(&id, &email, &role, &active, &locale, &timezone, &created); err == nil {
 			items = append(items, gin.H{"id": id, "email": email, "role": role, "active": active, "locale": locale, "timezone": timezone, "created_at": created})
 		}
+	}
+	if s.rowsFailed(c, rows) {
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
