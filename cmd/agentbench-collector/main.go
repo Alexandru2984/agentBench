@@ -128,6 +128,9 @@ func (c *collector) collectOpenCode(ctx context.Context) {
 		c.logger.Warn("OpenCode stats collection failed", "error", err)
 		return
 	}
+	_, offsetSeconds := time.Now().Zone()
+	offsetMinutes := offsetSeconds / 60
+	stats.UTCOffsetMinutes = &offsetMinutes
 	statsBody, _ := json.Marshal(stats)
 	c.spool.add(envelope{Path: "/api/v1/ingest/opencode/stats", Body: statsBody, Count: 1})
 	sessions, err := adapters.CollectOpenCodeSessions(runCtx, adapters.ExecRunner{}, 1)
@@ -208,9 +211,14 @@ func (c *collector) send(ctx context.Context, item envelope) error {
 	}
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
-	if response.StatusCode >= 400 && response.StatusCode < 500 && response.StatusCode != http.StatusTooManyRequests {
+	switch response.StatusCode {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		// Retrying cannot fix the envelope itself. Every other failure, including a
+		// revoked token or a proxy error, keeps the data in the bounded spool.
 		c.logger.Error("server rejected telemetry; dropping invalid envelope", "status", response.StatusCode, "path", item.Path)
 		return nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		c.logger.Error("collector credential was refused; telemetry stays queued", "status", response.StatusCode)
 	}
 	if response.StatusCode >= 300 {
 		return fmt.Errorf("server returned %s", response.Status)
