@@ -2,7 +2,7 @@
 
 ## Reporting
 
-AgentBench is currently a private self-hosted project. Report suspected vulnerabilities privately to the repository owner through GitHub's private security reporting or the owner's established private contact channel. Do not open reports containing production telemetry, credentials, personal data or exploit traffic against the live service.
+Report suspected vulnerabilities privately through **Security → Report a vulnerability** on GitHub. If that button is missing, open an issue that asks for a private contact and contains no details. Do not open reports containing production telemetry, credentials, personal data or exploit traffic against the live service.
 
 ## Scope
 

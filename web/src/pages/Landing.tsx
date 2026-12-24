@@ -41,7 +41,7 @@ const questions = [
   ['Does it need my provider password or API key?', 'No. It uses the telemetry and exports that agents officially provide. An optional read-only key can fetch OpenCode Go quota.'],
   ['Is the cost what I will pay?', 'Not necessarily. Reported cost comes from the agent, and API-equivalent cost is an estimate from prices you enter. Your subscription is tracked separately.'],
   ['Can a team use it?', 'Yes. The owner creates accounts, and each person sees only their own data. Two-factor sign-in is built in.'],
-  ['What does it run on?', 'One Go program and PostgreSQL. It is developed and tested on Linux. Collectors also compile for macOS and Windows.'],
+  ['What does it run on?', 'One Go program and PostgreSQL. The server is developed and tested on Linux. Collectors also run on macOS and Windows.'],
 ] as const
 
 const sandboxSamples: Record<string, { label: string; badge: string; payload: Record<string, unknown> }> = {

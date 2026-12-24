@@ -20,7 +20,7 @@ go build -trimpath -ldflags='-s -w' -o bin/agentbench ./cmd/agentbench
 go build -trimpath -ldflags='-s -w' -o bin/agentbench-collector ./cmd/agentbench-collector
 ```
 
-Production `.env` must set `AGENTBENCH_ENV=production`, `AGENTBENCH_COOKIE_SECURE=true`, the dedicated database URL and public URL. Keep mode `0600`. Do not place secrets in systemd unit files, Git, NGINX or shell arguments.
+Production `.env` must set `AGENTBENCH_ENV=production`, `AGENTBENCH_COOKIE_SECURE=true`, the dedicated database URL and public URL. Keep mode `0600`. Do not place secrets in systemd unit files, Git, NGINX or shell arguments. Set `AGENTBENCH_ENCRYPTION_KEY` (`openssl rand -base64 32`) to enable two-factor authentication and webhooks, and keep a copy apart from the database backups. Create the first owner with `AGENTBENCH_BOOTSTRAP_EMAIL` and `AGENTBENCH_BOOTSTRAP_PASSWORD`; the web form is closed in production.
 
 ## Service installation
 
@@ -41,7 +41,7 @@ journalctl -u agentbench -n 100 --no-pager
 curl -fsS http://127.0.0.1:18120/readyz
 ```
 
-For a binary upgrade, build and test first, then `sudo systemctl restart agentbench`. Restart only AgentBench, never shared PostgreSQL/NGINX/cloudflared for an application upgrade.
+For a binary upgrade, take a backup, build and test, then `sudo systemctl restart agentbench`. Restart the server before its collectors when upgrading to 0.3.0. **Administration → System status** shows the revision that is running. Restart only AgentBench, never shared PostgreSQL/NGINX/cloudflared for an application upgrade.
 
 ## NGINX and certificate
 
@@ -64,7 +64,7 @@ Migrations are embedded and applied transactionally at startup. Back up before u
 
 ## Backup
 
-`deploy/backup.sh` uses `pg_dump --format=custom --no-owner --no-acl` and retains 14 daily backups by filename age. Supply database credentials through the protected environment and a project-owned backup directory. It touches only the AgentBench database.
+`deploy/backup.sh` uses `pg_dump --format=custom --no-owner --no-acl` and retains 14 daily backups by filename age. Supply database credentials through the protected environment and a project-owned backup directory. It touches only the AgentBench database. The script does not schedule itself: run it from a systemd timer or cron, and check that new files appear.
 
 Restore to an **isolated** database first:
 
@@ -86,13 +86,14 @@ Do not perform destructive production restore drills. Configuration backups shou
 ## Credential rotation
 
 - **User password:** Settings → Security; all sessions are revoked.
-- **Collector:** revoke in Collectors, enroll a replacement, update the collector environment, restart only that collector.
+- **Collector:** choose **Rotate credential** in Collectors, update the collector environment, restart only that collector. It keeps its queue meanwhile.
 - **Database:** create/rotate the dedicated role password through the PostgreSQL administrator, update protected `.env`, restart AgentBench. Never reuse another application's role.
+- **Encryption key:** there is no re-encryption. After a change, users set up two-factor authentication again and webhooks are created again.
 - **Resend:** replace only the dedicated AgentBench credential after configuring the replacement; no email is sent while absent.
 
 ## Health and operations
 
-Readiness includes PostgreSQL and ingestion queue depth. Logs include request ID, route, status, duration and event categories, never raw telemetry. Alerts cover offline collectors and upcoming renewals with cooldowns. Retention aggregates eligible events then deletes in bounded batches.
+Readiness checks PostgreSQL. Queue depth is under **System status**. Logs include request ID, route, status, duration and event categories, never raw telemetry. Alerts cover budgets, unusual days, offline collectors and upcoming renewals. Retention runs every hour, aggregates eligible events by whole local days and deletes them in the same transaction.
 
 Production smoke tests should be lightweight: DNS/HTTPS, headers, frontend, login, unauthorized 401, one synthetic collector ingestion, matching dashboard values, SSE, CSV and deletion of the synthetic source. Do not consume paid provider requests for a smoke test.
 

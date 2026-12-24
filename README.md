@@ -1,18 +1,28 @@
 # AgentBench
 
-AgentBench is a self-hosted, privacy-first observability, analytics and benchmarking platform for AI coding agents. It measures how coding harnesses, models, projects and hosts behave — without reading prompts, responses, source code or provider credentials.
+[![CI](https://github.com/Alexandru2984/agentBench/actions/workflows/ci.yml/badge.svg)](https://github.com/Alexandru2984/agentBench/actions/workflows/ci.yml)
 
-It is designed for developers who run several agents across multiple projects and machines and need trustworthy operational and subscription-value data rather than another token counter.
+Self-hosted usage, cost and benchmark tracking for AI coding agents. AgentBench records what Claude Code, OpenCode, Gemini CLI and Codex CLI use across your projects and machines, without storing prompts, responses, source code or provider credentials.
+
+**[Try the demo](https://usage.micutu.com/demo)**: the whole interface with invented data, in your browser, no account needed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/public/img/overview-dark.webp">
+  <img alt="AgentBench overview with tokens per day, a month-end forecast, an activity calendar and budgets" src="web/public/img/overview-light.webp">
+</picture>
 
 ## What it measures
 
 - **Usage:** input, output, cache-read, cache-write and reasoning tokens, requests/turns where exposed, sessions, harness-reported costs and coverage.
 - **Sessions:** harness/provider/model/project/host identity, observed states, wall-clock duration, recent activity, errors, tools and available request timing.
 - **Comparisons:** time-series and model/provider/harness/project/host distributions with source precedence and no subjective rankings.
-- **Local resources:** host CPU, memory, load, disk and shared-harness RSS/CPU on Linux, plus logical process I/O and host block-layer read/write counters with per-sample/daily deltas and explicit attribution limits.
+- **Forecast and budgets:** a month-end projection with a range, notes about unusual days, and daily or monthly limits on tokens, cost and errors.
+- **Alerts:** in the app, by email, in Discord, in Slack or through signed webhooks.
+- **Sharing:** revocable public summaries, a README badge and a year in review, without project names.
+- **Local resources:** host CPU, memory and disk on Linux, macOS and Windows; shared-harness RSS/CPU on Linux, plus logical process I/O and host block-layer read/write counters with per-sample/daily deltas and explicit attribution limits.
 - **Engineering outcomes:** read-only Git activity, bounded JUnit/LCOV/SARIF summaries and versioned manual benchmark runs.
 - **Value:** fixed subscriptions, manual quota snapshots, effective-dated API-equivalent prices and observed cost/usage ratios.
-- **Operations:** collector enrollment and revocation, SSE updates with polling fallback, imports/exports, retention, notifications, administration and security events.
+- **Operations:** two-factor authentication, collector enrollment, rotation and revocation, system status, SSE updates with polling fallback, imports/exports, retention, notifications, administration and security events.
 
 Unknown measurements remain unavailable. Zero is an observed zero. Missing prices are not free. API-equivalent estimates are not actual spend or savings. Tokens, commits, lines and tool calls are not presented as productivity scores.
 
@@ -61,9 +71,14 @@ internal/api/               HTTP transport, analytics and background work
 internal/auth/              Passwords, sessions, CSRF and collector identity
 internal/config/            Validated environment configuration
 internal/notify/            Optional Resend delivery
+internal/secretbox/         Encryption of stored TOTP seeds and webhook URLs
+internal/stats/             Forecast and benchmark statistics
 internal/store/             PostgreSQL pool and embedded migrations
 internal/telemetry/         Canonical events, pricing and timing correctness
+internal/webhook/           Webhook delivery that only reaches public addresses
 web/src/                    React application and tests
+web/src/demo/               Invented data and the in-browser API behind /demo
+web/e2e/                    Browser tests
 deploy/                     systemd, NGINX and backup assets
 docs/                       Architecture, API, operations and compliance
 .github/workflows/          Build, test, race, vulnerability and cross-build CI
@@ -74,7 +89,7 @@ docs/                       Architecture, API, operations and compliance
 - Go 1.26 or a compatible toolchain supported by `go.mod`.
 - Node.js 24 and npm for frontend builds.
 - PostgreSQL 15+ (`UNIQUE NULLS NOT DISTINCT` is required); production verified on PostgreSQL 18.
-- Linux for host resource sampling. OpenCode metadata collection can be cross-compiled for other platforms, but only Linux runtime collection has been tested.
+- Linux for the server. Collectors also run on macOS and Windows, where they report host figures but not per-harness ones.
 - NGINX and Cloudflare Tunnel only for the documented public deployment; they are not development dependencies.
 
 ## Local development
@@ -106,7 +121,8 @@ The application reads process environment variables, not `.env` directly. Never 
 | `AGENTBENCH_ENV` | `development` | `production` enforces secure cookies |
 | `AGENTBENCH_LISTEN` | `127.0.0.1:18120` | Loopback address and port |
 | `AGENTBENCH_DATABASE_URL` | required | Dedicated PostgreSQL URL |
-| `AGENTBENCH_PUBLIC_URL` | local URL | External URL used in enrollment instructions |
+| `AGENTBENCH_PUBLIC_URL` | local URL | External URL used in enrollment instructions, public links, the canonical address and the sitemap |
+| `AGENTBENCH_ENCRYPTION_KEY` | empty | 32 random bytes in Base64 (`openssl rand -base64 32`). Enables two-factor authentication and webhooks |
 | `AGENTBENCH_COOKIE_SECURE` | `false` | Must be `true` in production |
 | `AGENTBENCH_TRUSTED_PROXIES` | `127.0.0.1` | Gin proxy allowlist |
 | `AGENTBENCH_BOOTSTRAP_EMAIL` | empty | Optional first-owner email |
@@ -114,10 +130,15 @@ The application reads process environment variables, not `.env` directly. Never 
 | `AGENTBENCH_RETENTION_RESOURCE_DAYS` | `7` | Initial resource-sample retention |
 | `AGENTBENCH_RETENTION_EVENT_DAYS` | `90` | Initial detailed-event retention |
 | `AGENTBENCH_RETENTION_AGGREGATE_DAYS` | `400` | Initial daily-aggregate retention |
+| `AGENTBENCH_ALLOWED_REPO_ROOTS` | empty | Comma-separated parent directories in which local repositories may be registered |
+| `AGENTBENCH_OPENCODE_BINARY` | empty | Absolute path when `opencode` is not in the service `PATH` |
+| `AGENTBENCH_OPENCODE_GO_API_KEY` | empty | Optional key with `Usage:Read` for official quota snapshots |
 | `AGENTBENCH_RESEND_API_KEY` | empty | Optional dedicated Resend credential |
 | `AGENTBENCH_EMAIL_FROM` | empty | Verified Resend sender |
 
-Bootstrap credentials create an owner only when no user exists. Alternatively, open `/login` and create the first owner through the closed bootstrap form. Public registration is always disabled.
+Back up `AGENTBENCH_ENCRYPTION_KEY` separately from the database. If it is lost, stored TOTP seeds and webhook URLs cannot be read.
+
+Bootstrap credentials create an owner only when no user exists. In development you can also open `/login` and create the first owner there; in production that form is closed and the environment is the only way. Public registration is always disabled.
 
 ### 3. Build and run
 
@@ -186,18 +207,18 @@ Codex `input_tokens` includes `cached_input_tokens`; AgentBench subtracts cached
 Enrollment returns a one-time credential. Store it in a root-only environment file:
 
 ```sh
-AGENTBENCH_SERVER=https://usage.micutu.com
+AGENTBENCH_SERVER=https://agentbench.example.com
 AGENTBENCH_COLLECTOR_TOKEN=REPLACE_WITH_ONE_TIME_TOKEN
-AGENTBENCH_SPOOL=/home/micu/agentbench/data/collector.spool
+AGENTBENCH_SPOOL=/var/lib/agentbench/collector.spool
 AGENTBENCH_OPENCODE_INTERVAL=60
 AGENTBENCH_RESOURCE_INTERVAL=30
 AGENTBENCH_OPENCODE_ENABLED=true
 AGENTBENCH_RESOURCES_ENABLED=true
 ```
 
-Remote servers require HTTPS; plain HTTP is accepted only on loopback. The spool contains only normalized allowlisted telemetry, is capped at 2,000 events and uses mode `0600`. Batches contain at most 100 events. Invalid 4xx payloads are logged by category and dropped; 429/5xx/network failures remain queued for retry.
+Remote servers require HTTPS; plain HTTP is accepted only on loopback. The spool contains only normalized allowlisted telemetry, is capped at 2,000 events and uses mode `0600`. Batches contain at most 100 events. Payloads the server calls invalid (400, 413, 415, 422) are logged by category and dropped. Everything else, including a refused credential, a full queue and network failures, stays queued for retry.
 
-Collector credentials cannot authenticate to dashboard APIs and can be revoked independently. There is no remote shell, remote install, SSH key or host root requirement.
+Collector credentials cannot authenticate to dashboard APIs and can be rotated or revoked independently. There is no remote shell, remote install, SSH key or host root requirement.
 
 ## Analytics definitions
 
@@ -228,6 +249,8 @@ Subscription prices are stored as integer minor currency units. API rates use in
 
 Create a versioned definition, register an isolated fixture and model/harness configuration, start the agent manually, then record acceptance, timing and interventions. Import quality reports and compare runs across quality, time and observed usage.
 
+The model comparison shows acceptance with a Wilson interval, the median and spread of time and tokens, and which models are not beaten on both quality and cost. Groups with few runs are marked as uncertain.
+
 There is no automatic paid execution and no arbitrary shell endpoint. One run is not a universal ranking; environment differences and sample sizes remain visible.
 
 ## Testing
@@ -237,6 +260,8 @@ go test ./...
 go vet ./...
 cd web && npm test && npm run build
 ```
+
+`npm run images` renders the landing page pictures, the social card and the icons again from the built demo.
 
 PostgreSQL integration tests are opt-in and truncate only the explicitly named test database:
 
@@ -255,12 +280,14 @@ See [deployment and operations](docs/deployment.md), including backup, restore, 
 
 ## Security and privacy
 
-- Argon2id password hashing, opaque HttpOnly/SameSite=Strict cookies, session rotation on password change, CSRF tokens and login/ingestion rate limits.
+- Argon2id password hashing, optional two-factor authentication with recovery codes, opaque HttpOnly/SameSite=Strict cookies, session rotation on password change, CSRF tokens and login/ingestion rate limits.
 - Owner-scoped SQL throughout private APIs and separate collector-only credentials.
 - Strict JSON allowlists, numerical/time/size limits, bounded queues/workers and safe XML/CSV handling.
 - Restrictive CSP, `nosniff`, denied framing, no-referrer, no-store private responses and trusted-proxy allowlisting.
 - No prompts, responses, reasoning text, source code, command arguments, environment variables, credentials, raw sessions or arbitrary OTLP attributes.
-- Retention rolls eligible detailed events into daily aggregates before bounded deletion. Original agent data is never modified.
+- TOTP seeds and webhook URLs encrypted with AES-256-GCM; webhooks only reach public HTTPS addresses and carry an HMAC signature.
+- Public links are stored as hashes, can expire and stop working as soon as they are revoked. Model names and cost appear only when chosen.
+- Retention runs every hour and rolls eligible detailed events into daily aggregates before bounded deletion. Original agent data is never modified.
 
 Read [security/threat model](docs/security.md) and [privacy/compliance](docs/compliance.md). Report vulnerabilities through [SECURITY.md](SECURITY.md).
 
@@ -268,8 +295,10 @@ Read [security/threat model](docs/security.md) and [privacy/compliance](docs/com
 
 - OTLP gRPC/protobuf and cumulative histogram ingestion are not implemented; use delta histograms and HTTP/JSON. Cumulative numeric sums are checkpointed.
 - Historical OpenCode session snapshots are cumulative, not per-request traces. Exact request timing and tool intervals require an event-level source.
-- Host resource sampling currently runs on Linux. Cross-compilation success does not imply Windows/macOS runtime validation.
-- Password reset is implemented with one-time hashed tokens and optional Resend delivery. Email verification, TOTP, recovery codes and webhooks are not included. Authentication remains private and application-enforced.
+- Per-harness CPU, memory and I/O are Linux only. Windows has no load average.
+- Email verification and passkeys are not included.
+- The Romanian interface covers navigation and common actions; many page texts are still English.
+- Codex CLI has no live adapter, because its telemetry attributes are not documented.
 - Email requires a dedicated Resend credential and explicit opt-in. No email is sent when unconfigured.
 - Benchmarks are manually initiated; repeated-run statistical analysis is descriptive and does not prove a universal model winner.
 - AgentBench does not claim universal legal compliance or provider-contract clearance. Users remain responsible for their provider terms and configured sources.
@@ -278,15 +307,17 @@ See the requirement-by-requirement evidence in [feature coverage](docs/feature-c
 
 ## Roadmap
 
-1. Runtime-validated Windows/macOS resource collectors.
-2. Additional official event-level adapters with equivalent privacy guarantees.
-3. Authenticated remote collector enrollment UI for existing enrolled hosts.
-4. Broader repeated-run statistical visualizations and saved report templates.
-5. Optional TOTP and recovery-code support after dedicated security review.
+1. Additional official event-level adapters with equivalent privacy guarantees.
+2. Per-harness resource figures on macOS and Windows.
+3. Complete Romanian translation.
+4. Saved report templates and a scheduled summary.
+5. Passkeys.
+
+Done since 0.2.0: macOS and Windows host sampling, collector enrollment for existing hosts, repeated-run statistics, and TOTP with recovery codes.
 
 ## Third-party components and license
 
-Major dependencies include Gin/pgx (MIT), Go `x/crypto` (BSD-3-Clause), React/Vite/Tailwind/TanStack (MIT), Apache ECharts (Apache-2.0), TypeScript (Apache-2.0) and Lucide (ISC). See [third-party components](docs/third-party-components.md). No application license has been selected by the implementation; the repository remains private by default.
+Major dependencies include Gin/pgx (MIT), Go `x/crypto` (BSD-3-Clause), React/Vite/Tailwind/TanStack (MIT), Apache ECharts (Apache-2.0), TypeScript (Apache-2.0) and Lucide (ISC). See [third-party components](docs/third-party-components.md). No license has been selected for AgentBench itself, so no reuse rights are granted yet.
 
 ## Contributing and changelog
 

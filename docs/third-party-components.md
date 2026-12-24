@@ -8,6 +8,7 @@ No third-party source code has been copied into AgentBench adapters. Integration
 | Gin | HTTP routing/middleware | MIT |
 | pgx v5 | PostgreSQL driver/pool | MIT |
 | golang.org/x/crypto | Argon2id | BSD-3-Clause |
+| rsc.io/qr | QR codes for authenticator setup | BSD-3-Clause |
 | React / React DOM | UI | MIT |
 | React Router | Client routing | MIT |
 | TypeScript | Strict frontend types | Apache-2.0 |
@@ -16,6 +17,7 @@ No third-party source code has been copied into AgentBench adapters. Integration
 | TanStack Query | Server state | MIT |
 | Apache ECharts | Accessible analytics charts | Apache-2.0 |
 | Lucide | Icons | ISC |
+| Geist | Interface typeface, served by the application | OFL-1.1 |
 | Vitest / Testing Library / jsdom | Frontend tests | MIT |
 | Playwright | Browser tests | Apache-2.0 |
 

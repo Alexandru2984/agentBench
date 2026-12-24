@@ -35,7 +35,7 @@ Vitest/React Testing Library covers API cookie/CSRF behavior and errors, unknown
 
 ## Browser end-to-end tests
 
-`web/e2e` runs three real Chromium workflows against `agentbench_e2e`: root/landing/assets/authenticated dashboard; filters, themes, Session search/sort, Git, collectors, integrations, administration, locale/timezone, retention, logout and recovery; plus ingestion, Session Explorer, subscriptions, pricing, quotas, benchmarks, JUnit, CSV, keyboard/mobile and scoped deletion. It uses one worker and never touches production or paid providers. The Git workflow creates an isolated synthetic repository under `test-results/git-fixture`, so it is portable to GitHub-hosted runners. Expected 401 challenges, navigation aborts and CSP-blocked Cloudflare analytics are distinguished from application failures.
+`web/e2e` runs real Chromium workflows against `agentbench_e2e`: two-factor sign-in and collector rotation; webhooks, forecast and model comparison; public links, badge, year in review and system status; every demo page at desktop and phone width with no error, API request or horizontal overflow; the landing page without scripts; root/landing/assets/authenticated dashboard; filters, themes, Session search/sort, Git, collectors, integrations, administration, locale/timezone, retention, logout and recovery; plus ingestion, Session Explorer, subscriptions, pricing, quotas, benchmarks, JUnit, CSV, keyboard/mobile and scoped deletion. It uses one worker and never touches production or paid providers. The Git workflow creates an isolated synthetic repository under `test-results/git-fixture`, so it is portable to GitHub-hosted runners. Expected 401 challenges, navigation aborts and CSP-blocked Cloudflare analytics are distinguished from application failures.
 
 ```bash
 export AGENTBENCH_E2E_DATABASE_URL='postgres://agentbench:TEST_PASSWORD@127.0.0.1:5432/agentbench_e2e?sslmode=disable'
@@ -45,9 +45,11 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
+`AGENTBENCH_E2E_PORT` moves the server and its artifacts, so several groups of specs can run at once on separate databases.
+
 ## CI
 
-GitHub Actions starts isolated PostgreSQL 18 and runs `go vet`, `go test -race ./...`, backend/collector builds and govulncheck. Frontend CI runs `npm ci`, TypeScript, Vitest, build and production dependency audit. Collector CI cross-compiles Linux/Windows/macOS targets and generates SHA-256 checksums. Cross-compilation is not runtime validation.
+GitHub Actions starts isolated PostgreSQL 18 and runs `go vet`, `go test -race ./...`, backend/collector builds and govulncheck. Frontend CI runs `npm ci`, TypeScript, Vitest, build and production dependency audit. Collector CI cross-compiles Linux/Windows/macOS targets and generates SHA-256 checksums. The collector tests, including one that samples the real host, also run on macOS and Windows runners. CodeQL analyzes the Go and TypeScript code.
 
 ## Security regression policy
 

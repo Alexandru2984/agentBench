@@ -28,7 +28,9 @@ Provider, harness, model, billing account, host, project and session are indepen
 - `subscriptions`, `pricing_rates`, `quota_snapshots`: fixed and hypothetical billing inputs.
 - `git_snapshots`, `quality_reports`, `benchmark_*`: engineering outcomes.
 - `imports`, `notifications`, `settings`: operational state.
-- `otel_checkpoints`: cumulative numeric series state.
+- `otel_checkpoints`: cumulative numeric series state, updated with the events it produced.
+- `user_totp`, recovery codes, `webhooks`: encrypted or hashed secrets.
+- `share_links`: hashed tokens and what each public summary may show.
 
 `BIGINT` stores token counts and micro-USD. SQL `NULL` represents unavailable. Monetary subscription prices use minor units. Events include source, source version, collection method, observed/ingested timestamps and data quality. Indexes cover owner/time, dimension and session access.
 
@@ -36,7 +38,7 @@ Provider, harness, model, billing account, host, project and session are indepen
 
 Browser sessions and collector credentials are separate. Session cookies cannot ingest and collector tokens cannot read analytics. Every private query includes owner scope. Git execution is a fixed `git log` argv against a registered canonical path; no user string reaches a shell. Benchmark definitions are data, not executable specifications.
 
-The public site is only a landing page. Serving the SPA is not authorization; every private API independently requires authentication. NGINX, Cloudflare and optional edge access controls are additive, not substitutes.
+The public site is a landing page, a demo that never calls the API, and the summaries that users publish. Serving the SPA is not authorization; every private API independently requires authentication. NGINX, Cloudflare and optional edge access controls are additive, not substitutes.
 
 ## Resource model
 
@@ -48,7 +50,7 @@ Collector limits: 128 MiB memory, 25% CPU quota, 64 tasks, 60-second OpenCode in
 
 - Full ingestion queue: HTTP 429 with retry guidance.
 - Slow SSE consumer: intermediate updates skipped; ingestion continues.
-- Collector offline: bounded spool and retry; invalid 4xx data is discarded rather than retried forever.
+- Collector offline: bounded spool and retry; data the server calls invalid is discarded rather than retried forever; refused credentials keep the queue.
 - Invalid cumulative histogram: rejected with guidance to use delta.
 - Database failure: no success response; generic client error and structured server log without raw telemetry.
 - Broken adapter: its import fails independently; other adapters/routes remain available.

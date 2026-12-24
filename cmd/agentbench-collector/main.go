@@ -21,7 +21,7 @@ import (
 	"github.com/Alexandru2984/agentbench/internal/adapters"
 )
 
-const version = "0.1.0"
+const version = "0.3.0"
 
 type envelope struct {
 	Path  string          `json:"path"`

@@ -67,7 +67,7 @@ Status legend: `[ ]` pending, `[~]` in progress, `[x]` implemented and checked, 
 
 ## Phase 11 — Collector
 - [x] Linux collector, batching, offline buffer, exponential backoff and host samples.
-- [x] Cross-builds and checksums; only Linux runtime collection is validated.
+- [x] Cross-builds and checksums; host sampling is tested on Linux, macOS and Windows.
 
 ## Phase 12 — Operations
 - [x] Notifications, retention, administration, imports/exports and user controls.

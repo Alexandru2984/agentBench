@@ -2,6 +2,53 @@
 
 All notable changes are documented here in English.
 
+## 0.3.0 — 2026-12-24
+
+Deploy the server before the collectors: a 0.3.0 collector sends its UTC offset, which older servers reject. Migrations 006 to 010 run at startup.
+
+### Security
+
+- Registered repositories can no longer run programs: Git ignores repository-level signature, GPG and SSH helpers, gets a minimal environment, and its output is limited while it is read.
+- The first owner can be created on the web only in development. The check and the insert are one transaction.
+- Limit concurrent Argon2 work, limit sign-in per account and network as well as per account, group IPv6 clients by /64, and bound the memory of the limiter.
+- Database errors during sign-in return 503 instead of "invalid credentials". A crash in a request handler returns 500 with a request ID.
+- Live streams close as soon as their session is revoked or the password changes.
+- Password reset tokens travel in the URL fragment, so they do not reach server or proxy logs. Reset work runs in a bounded background queue.
+- Actions that touch the server's host (OpenCode collection, Go quota, Git snapshots) require an administrator.
+- `AGENTBENCH_*` secrets are no longer passed to the `opencode` child process.
+- Uploads are limited before they are parsed. Impossible LCOV and SARIF totals, NUL bytes and invalid UTF-8 are rejected.
+- "Delete everything" keeps the owner account and asks for the password.
+- `/readyz` no longer reveals the queue depth.
+
+### Added
+
+- Two-factor authentication with TOTP and single-use recovery codes, and credential rotation for collectors.
+- Month-end forecast with a range, notes about unusual days, and one alert per collector outage.
+- Webhooks for Discord, Slack and generic receivers, encrypted at rest and signed.
+- Model comparison for repeated benchmark runs: Wilson intervals, medians, spread and the efficient frontier.
+- Public summaries, a README badge, a year in review with a downloadable image, and a system status page.
+- A demo at `/demo` that runs entirely in the browser with invented data.
+- Host resource sampling on macOS and Windows, tested on both in CI.
+- A prerendered landing page. Canonical address, social card, robots and sitemap follow `AGENTBENCH_PUBLIC_URL`; the application itself is not indexed.
+- CodeQL analysis for Go and TypeScript.
+
+### Changed
+
+- New interface: one type scale and color system for light and dark, a compact top bar, tables that become records on phones, and chart colors checked for color-vision deficiencies.
+- The default theme follows the system and applies before sign-in.
+- Retention runs every hour on whole local days. Aggregation and deletion are one transaction, so totals do not change.
+- `AGENTBENCH_RETENTION_*` now sets the defaults of new accounts, and any IANA timezone is accepted.
+- Collectors keep telemetry when their credential is refused or a proxy fails, and drop it only when the payload is invalid.
+
+### Fixed
+
+- Rewrote the OTLP adapter: event names, cumulative counters and session merging follow the documented formats, and checkpoints are stored in the same transaction as their events. Migration 007 merges sessions that were split.
+- Calendar dates, charts and heatmaps use the viewer's timezone. Weekdays in the calendar line up.
+- Session counts respect the active filters.
+- 22 list endpoints now report a database error instead of returning a partial list.
+- CSV imports accept up to 10,000 usage rows instead of 100.
+- Sizes labeled GiB and MiB were decimal and are now labeled GB and MB.
+
 ## 0.2.0 — 2026-12-14
 
 ### Security
