@@ -7,6 +7,7 @@ import { formatDate, formatDuration, formatFullNumber, formatMoneyMicros, format
 import { useFilterQuery } from '../components/Layout'
 import { Badge, Button, Card, DataTable, Dialog, EmptyState, ErrorState, Field, LoadingState, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { SessionItem } from '../lib/types'
+import { tr, trCode, trn, trServer } from '../lib/translate'
 
 function cacheHitRatio(tokens: SessionItem['tokens']): number | null {
   if (tokens.cache_read == null) return null
@@ -53,12 +54,12 @@ export function SessionsPage() {
   return (
     <>
       <PageHeader
-        title="Sessions"
-        description="Every recorded session with its timing, tokens and notes. Prompts and responses are never stored."
+        title={tr('Sessions')}
+        description={tr('Every recorded session with its timing, tokens and notes. Prompts and responses are never stored.')}
         actions={
           selected.length === 2 ? (
             <Button onClick={() => setCompareOpen(true)}>
-              <GitCompareArrows size={15} />Compare selected (2)
+              <GitCompareArrows size={15} />{tr('Compare selected (2)')}
             </Button>
           ) : undefined
         }
@@ -74,24 +75,24 @@ export function SessionsPage() {
         >
           <div className="search-input">
             <Search size={16} />
-            <input aria-label="Search sessions" placeholder="Search session ID, model, provider or note…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input aria-label={tr('Search sessions')} placeholder={tr('Search session ID, model, provider or note…')} value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <Button type="submit" variant="secondary">Search</Button>
-          <select aria-label="Sort sessions" value={sort} onChange={(event) => { setSort(event.target.value); setPage(1) }}>
-            <option value="last_event_at">Most recent</option>
-            <option value="started_at">Start time</option>
-            <option value="tokens">Processed tokens</option>
-            <option value="model">Model</option>
+          <Button type="submit" variant="secondary">{tr('Search')}</Button>
+          <select aria-label={tr('Sort sessions')} value={sort} onChange={(event) => { setSort(event.target.value); setPage(1) }}>
+            <option value="last_event_at">{tr('Most recent')}</option>
+            <option value="started_at">{tr('Start time')}</option>
+            <option value="tokens">{tr('Processed tokens')}</option>
+            <option value="model">{tr('Model')}</option>
           </select>
           <Button type="button" variant={starredOnly ? 'primary' : 'secondary'} aria-pressed={starredOnly} onClick={() => { setStarredOnly(!starredOnly); setPage(1) }}>
-            <Star size={15} />Starred
+            <Star size={15} />{tr('Starred')}
           </Button>
           {tagFilter && (
             <Button type="button" variant="ghost" size="sm" onClick={() => { setTagFilter(''); setPage(1) }}>
               <Tag size={13} />#{tagFilter} ×
             </Button>
           )}
-          <span className="table-count">{formatFullNumber(data?.total)} sessions</span>
+          <span className="table-count">{trn(data?.total ?? 0, '{count} session', '{count} sessions', { count: formatFullNumber(data?.total) })}</span>
         </form>
 
         {isLoading ? (
@@ -99,34 +100,34 @@ export function SessionsPage() {
         ) : error ? (
           <ErrorState error={error} retry={() => void refetch()} />
         ) : !data?.items.length ? (
-          <EmptyState title="No matching sessions" />
+          <EmptyState title={tr('No matching sessions')} />
         ) : (
           <>
-            <DataTable caption="Agent sessions" headers={['Status', 'Harness / model', 'Project', 'Started', 'Duration', 'Requests', 'Processed tokens', 'Quality']}>
+            <DataTable caption={tr('Agent sessions')} headers={[tr('Status'), tr('Harness / model'), tr('Project'), tr('Started'), tr('Duration'), tr('Requests'), tr('Processed tokens'), tr('Quality')]}>
               {data.items.map((session) => (
                 <tr key={session.id}>
-                  <td data-label="Status">
+                  <td data-label={tr('Status')}>
                     <div className="row-actions">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${session.external_id} for comparison`}
+                        aria-label={tr('Select {name} for comparison', { name: session.external_id })}
                         checked={selected.includes(session.id)}
                         onChange={() => toggleSelect(session.id)}
                       />
                       <button
                         type="button"
                         className={session.starred ? 'star-btn starred' : 'star-btn'}
-                        aria-label={session.starred ? 'Unstar session' : 'Star session'}
+                        aria-label={session.starred ? tr('Unstar session') : tr('Star session')}
                         onClick={() => toggleStar.mutate(session)}
                       >
                         <Star size={14} fill={session.starred ? 'currentColor' : 'none'} />
                       </button>
                       <Badge tone={isRecentlyObserved(session.last_event_at) && session.status !== 'completed' ? 'good' : session.status === 'interrupted' ? 'bad' : 'neutral'}>
-                        {isRecentlyObserved(session.last_event_at) && session.status !== 'completed' ? 'Recent' : session.status}
+                        {isRecentlyObserved(session.last_event_at) && session.status !== 'completed' ? tr('Recent') : trCode(session.status)}
                       </Badge>
                     </div>
                   </td>
-                  <td data-label="Harness / model">
+                  <td data-label={tr('Harness / model')}>
                     <Link className="table-primary" to={`/sessions/${session.id}`}>
                       {safeText(session.model)}
                       <small>{session.harness} · {safeText(session.provider)}</small>
@@ -139,40 +140,40 @@ export function SessionsPage() {
                       </div>
                     )}
                   </td>
-                  <td data-label="Project">{safeText(session.project)}</td>
-                  <td data-label="Started">{formatDate(session.started_at)}</td>
-                  <td data-label="Duration">{formatDuration(session.duration_seconds)}</td>
-                  <td data-label="Requests">{formatNumber(session.requests)}</td>
-                  <td data-label="Processed tokens" className="numeric">{formatNumber(session.tokens.total_processed)}</td>
-                  <td data-label="Quality"><Badge tone="info">{session.data_quality.replaceAll('_', ' ')}</Badge></td>
+                  <td data-label={tr('Project')}>{safeText(session.project)}</td>
+                  <td data-label={tr('Started')}>{formatDate(session.started_at)}</td>
+                  <td data-label={tr('Duration')}>{formatDuration(session.duration_seconds)}</td>
+                  <td data-label={tr('Requests')}>{formatNumber(session.requests)}</td>
+                  <td data-label={tr('Processed tokens')} className="numeric">{formatNumber(session.tokens.total_processed)}</td>
+                  <td data-label={tr('Quality')}><Badge tone="info">{trCode(session.data_quality)}</Badge></td>
                 </tr>
               ))}
             </DataTable>
 
             <div className="pagination">
-              <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}><ArrowLeft size={14} />Previous</Button>
-              <span>Page {page} · {formatFullNumber(data.total)} total</span>
-              <Button variant="secondary" size="sm" disabled={page * 30 >= data.total} onClick={() => setPage(page + 1)}>Next<ArrowRight size={14} /></Button>
+              <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}><ArrowLeft size={14} />{tr('Previous')}</Button>
+              <span>{tr('Page {page} · {total} in total', { page, total: formatFullNumber(data.total) })}</span>
+              <Button variant="secondary" size="sm" disabled={page * 30 >= data.total} onClick={() => setPage(page + 1)}>{tr('Next')}<ArrowRight size={14} /></Button>
             </div>
-            <p className="table-footnote">{data.state_note}</p>
+            <p className="table-footnote">{trServer(data.state_note)}</p>
           </>
         )}
       </Card>
 
-      <Dialog open={compareOpen && comparedItems.length === 2} onClose={() => setCompareOpen(false)} title="Side-by-side session comparison">
+      <Dialog open={compareOpen && comparedItems.length === 2} onClose={() => setCompareOpen(false)} title={tr('Side-by-side session comparison')}>
         {comparedItems.length === 2 && (
           <div className="compare-table-wrap">
-            <DataTable caption="Session comparison" headers={['Metric', comparedItems[0]!.model || comparedItems[0]!.external_id, comparedItems[1]!.model || comparedItems[1]!.external_id]}>
-              <tr><td>Harness / Provider</td><td>{comparedItems[0]!.harness} · {safeText(comparedItems[0]!.provider)}</td><td>{comparedItems[1]!.harness} · {safeText(comparedItems[1]!.provider)}</td></tr>
-              <tr><td>Project</td><td>{safeText(comparedItems[0]!.project)}</td><td>{safeText(comparedItems[1]!.project)}</td></tr>
-              <tr><td>Processed tokens</td><td>{formatFullNumber(comparedItems[0]!.tokens.total_processed)}</td><td>{formatFullNumber(comparedItems[1]!.tokens.total_processed)}</td></tr>
-              <tr><td>Input / Output</td><td>{formatNumber(comparedItems[0]!.tokens.input)} / {formatNumber(comparedItems[0]!.tokens.output)}</td><td>{formatNumber(comparedItems[1]!.tokens.input)} / {formatNumber(comparedItems[1]!.tokens.output)}</td></tr>
-              <tr><td>Cache-hit ratio</td><td>{percent(cacheHitRatio(comparedItems[0]!.tokens))}</td><td>{percent(cacheHitRatio(comparedItems[1]!.tokens))}</td></tr>
-              <tr><td>Duration</td><td>{formatDuration(comparedItems[0]!.duration_seconds)}</td><td>{formatDuration(comparedItems[1]!.duration_seconds)}</td></tr>
-              <tr><td>Requests / Errors</td><td>{formatNumber(comparedItems[0]!.requests)} / {formatNumber(comparedItems[0]!.errors)}</td><td>{formatNumber(comparedItems[1]!.requests)} / {formatNumber(comparedItems[1]!.errors)}</td></tr>
-              <tr><td>Harness cost</td><td>{formatMoneyMicros(comparedItems[0]!.harness_cost_micros)}</td><td>{formatMoneyMicros(comparedItems[1]!.harness_cost_micros)}</td></tr>
+            <DataTable caption={tr('Session comparison')} headers={[tr('Metric'), comparedItems[0]!.model || comparedItems[0]!.external_id, comparedItems[1]!.model || comparedItems[1]!.external_id]}>
+              <tr><td>{tr('Harness / Provider')}</td><td>{comparedItems[0]!.harness} · {safeText(comparedItems[0]!.provider)}</td><td>{comparedItems[1]!.harness} · {safeText(comparedItems[1]!.provider)}</td></tr>
+              <tr><td>{tr('Project')}</td><td>{safeText(comparedItems[0]!.project)}</td><td>{safeText(comparedItems[1]!.project)}</td></tr>
+              <tr><td>{tr('Processed tokens')}</td><td>{formatFullNumber(comparedItems[0]!.tokens.total_processed)}</td><td>{formatFullNumber(comparedItems[1]!.tokens.total_processed)}</td></tr>
+              <tr><td>{tr('Input / Output')}</td><td>{formatNumber(comparedItems[0]!.tokens.input)} / {formatNumber(comparedItems[0]!.tokens.output)}</td><td>{formatNumber(comparedItems[1]!.tokens.input)} / {formatNumber(comparedItems[1]!.tokens.output)}</td></tr>
+              <tr><td>{tr('Cache-hit ratio')}</td><td>{percent(cacheHitRatio(comparedItems[0]!.tokens))}</td><td>{percent(cacheHitRatio(comparedItems[1]!.tokens))}</td></tr>
+              <tr><td>{tr('Duration')}</td><td>{formatDuration(comparedItems[0]!.duration_seconds)}</td><td>{formatDuration(comparedItems[1]!.duration_seconds)}</td></tr>
+              <tr><td>{tr('Requests / Errors')}</td><td>{formatNumber(comparedItems[0]!.requests)} / {formatNumber(comparedItems[0]!.errors)}</td><td>{formatNumber(comparedItems[1]!.requests)} / {formatNumber(comparedItems[1]!.errors)}</td></tr>
+              <tr><td>{tr('Harness cost')}</td><td>{formatMoneyMicros(comparedItems[0]!.harness_cost_micros)}</td><td>{formatMoneyMicros(comparedItems[1]!.harness_cost_micros)}</td></tr>
             </DataTable>
-            <Notice>Differences reflect observed session metadata, not task complexity or output quality.</Notice>
+            <Notice>{tr('Differences reflect observed session metadata, not task complexity or output quality.')}</Notice>
           </div>
         )}
       </Dialog>
@@ -227,11 +228,11 @@ export function SessionDetailPage() {
       return api(`/sessions/${id}/annotation`, patchBody({ starred, tags, note }))
     },
     onSuccess: () => {
-      setSavedMsg('Annotation saved.')
+      setSavedMsg(tr('Annotation saved.'))
       void client.invalidateQueries({ queryKey: ['session', id] })
       void client.invalidateQueries({ queryKey: ['sessions'] })
     },
-    onError: (cause) => setSavedMsg(cause instanceof Error ? cause.message : 'Unable to save annotation'),
+    onError: (cause) => setSavedMsg(cause instanceof Error ? cause.message : tr('Unable to save annotation')),
   })
 
   if (isLoading) return <LoadingState />
@@ -245,10 +246,10 @@ export function SessionDetailPage() {
   const maxDuration = Math.max(1, ...(filteredEvents.map((item) => item.duration_ms ?? item.tool_duration_ms ?? 0)))
   const totalTok = session.tokens.total_processed ?? 0
   const segments = totalTok > 0 ? [
-    { name: 'Input', val: session.tokens.input ?? 0, cls: 'seg-input' },
-    { name: 'Output', val: session.tokens.output ?? 0, cls: 'seg-output' },
-    { name: 'Cache read', val: session.tokens.cache_read ?? 0, cls: 'seg-cache-read' },
-    { name: 'Cache write', val: session.tokens.cache_write ?? 0, cls: 'seg-cache-write' },
+    { name: tr('Input'), val: session.tokens.input ?? 0, cls: 'seg-input' },
+    { name: tr('Output'), val: session.tokens.output ?? 0, cls: 'seg-output' },
+    { name: tr('Cache read'), val: session.tokens.cache_read ?? 0, cls: 'seg-cache-read' },
+    { name: tr('Cache write'), val: session.tokens.cache_write ?? 0, cls: 'seg-cache-write' },
   ].filter((s) => s.val > 0) : []
 
   const submitAnnotation = (e: FormEvent) => {
@@ -259,41 +260,41 @@ export function SessionDetailPage() {
 
   return (
     <>
-      <Link to="/sessions" className="back-link"><ArrowLeft size={14} />All sessions</Link>
+      <Link to="/sessions" className="back-link"><ArrowLeft size={14} />{tr('All sessions')}</Link>
       <PageHeader
         title={safeText(session.model)}
         description={`${safeText(session.provider)}, ${safeText(session.project)}, ${session.external_id}`}
         actions={
           <Badge tone={isRecentlyObserved(session.last_event_at) ? 'good' : 'neutral'}>
-            {isRecentlyObserved(session.last_event_at) ? 'Recently observed' : session.status}
+            {isRecentlyObserved(session.last_event_at) ? tr('Recently observed') : trCode(session.status)}
           </Badge>
         }
       />
       <div className="metric-grid five">
-        <MetricCard label="Processed tokens" value={formatNumber(session.tokens.total_processed)} tone="accent" />
-        <MetricCard label="Input / output" value={`${formatNumber(session.tokens.input)} / ${formatNumber(session.tokens.output)}`} />
-        <MetricCard label="Cache read / write" value={`${formatNumber(session.tokens.cache_read)} / ${formatNumber(session.tokens.cache_write)}`} detail={`Hit ratio: ${percent(cacheHitRatio(session.tokens))}`} />
-        <MetricCard label="Wall-clock duration" value={formatDuration(session.duration_seconds)} detail={formatDate(session.started_at)} />
-        <MetricCard label="Harness cost" value={formatMoneyMicros(session.harness_cost_micros)} detail={session.data_quality.replaceAll('_', ' ')} />
+        <MetricCard label={tr('Processed tokens')} value={formatNumber(session.tokens.total_processed)} tone="accent" />
+        <MetricCard label={tr('Input / output')} value={`${formatNumber(session.tokens.input)} / ${formatNumber(session.tokens.output)}`} />
+        <MetricCard label={tr('Cache read / write')} value={`${formatNumber(session.tokens.cache_read)} / ${formatNumber(session.tokens.cache_write)}`} detail={tr('Hit ratio: {value}', { value: percent(cacheHitRatio(session.tokens)) })} />
+        <MetricCard label={tr('Wall-clock duration')} value={formatDuration(session.duration_seconds)} detail={formatDate(session.started_at)} />
+        <MetricCard label={tr('Harness cost')} value={formatMoneyMicros(session.harness_cost_micros)} detail={trCode(session.data_quality)} />
       </div>
 
       {segments.length > 0 && (
-        <Card title="Token category composition">
-          <div className="token-mix-bar" role="img" aria-label="Token category mix">
+        <Card title={tr('Token category composition')}>
+          <div className="token-mix-bar" role="img" aria-label={tr('Token category mix')}>
             {segments.map((s) => (
-              <span key={s.name} className={s.cls} style={{ width: `${Math.max(1, (s.val / totalTok) * 100)}%` }} title={`${s.name}: ${formatFullNumber(s.val)} (${((s.val / totalTok) * 100).toFixed(1)}%)`} />
+              <span key={s.name} className={s.cls} style={{ width: `${Math.max(1, (s.val / totalTok) * 100)}%` }} title={`${s.name}: ${formatFullNumber(s.val)} (${percent(s.val / totalTok)})`} />
             ))}
           </div>
           <div className="token-mix-legend">
             {segments.map((s) => (
-              <span key={s.name}><i className={s.cls} />{s.name}: <strong>{formatNumber(s.val)}</strong> ({((s.val / totalTok) * 100).toFixed(1)}%)</span>
+              <span key={s.name}><i className={s.cls} />{s.name}: <strong>{formatNumber(s.val)}</strong> ({percent(s.val / totalTok)})</span>
             ))}
           </div>
         </Card>
       )}
 
       <div className="dashboard-grid">
-        <Card title="Request latency" className="span-2">
+        <Card title={tr('Request latency')} className="span-2">
           {session.latency_ms ? (
             <>
               <div className="latency-grid">
@@ -304,73 +305,73 @@ export function SessionDetailPage() {
                   </div>
                 ))}
               </div>
-              <Notice>Client-observed request timing includes network, provider queueing, inference and streaming overhead. P99 is shown only with at least 100 samples.</Notice>
+              <Notice>{tr('Client-observed request timing includes network, provider queueing, inference and streaming overhead. P99 is shown only with at least 100 samples.')}</Notice>
             </>
           ) : (
-            <EmptyState title="Request timing unavailable" body="This integration provides cumulative session usage, not per-request timing." />
+            <EmptyState title={tr('Request timing unavailable')} body={tr('This integration provides cumulative session usage, not per-request timing.')} />
           )}
         </Card>
 
-        <Card title="Session facts">
+        <Card title={tr('Session facts')}>
           <dl className="detail-list">
-            <div><dt>Harness</dt><dd>{session.harness}</dd></div>
-            <div><dt>Source</dt><dd>{session.source}</dd></div>
-            <div><dt>Started</dt><dd>{formatDate(session.started_at)}</dd></div>
-            <div><dt>Last observed</dt><dd>{formatDate(session.last_event_at)}</dd></div>
-            <div><dt>Ended</dt><dd>{formatDate(session.ended_at)}</dd></div>
-            <div><dt>Requests</dt><dd>{formatFullNumber(session.requests)}</dd></div>
-            <div><dt>Errors</dt><dd>{formatFullNumber(session.errors)}</dd></div>
-            <div><dt>Reasoning tokens</dt><dd>{formatFullNumber(session.tokens.reasoning)}</dd></div>
+            <div><dt>{tr('Harness')}</dt><dd>{session.harness}</dd></div>
+            <div><dt>{tr('Source')}</dt><dd>{session.source}</dd></div>
+            <div><dt>{tr('Started')}</dt><dd>{formatDate(session.started_at)}</dd></div>
+            <div><dt>{tr('Last observed')}</dt><dd>{formatDate(session.last_event_at)}</dd></div>
+            <div><dt>{tr('Ended')}</dt><dd>{formatDate(session.ended_at)}</dd></div>
+            <div><dt>{tr('Requests')}</dt><dd>{formatFullNumber(session.requests)}</dd></div>
+            <div><dt>{tr('Errors')}</dt><dd>{formatFullNumber(session.errors)}</dd></div>
+            <div><dt>{tr('Reasoning tokens')}</dt><dd>{formatFullNumber(session.tokens.reasoning)}</dd></div>
           </dl>
         </Card>
       </div>
 
-      <Card title={<span><Tag size={15} />Session annotations</span>}>
+      <Card title={<span><Tag size={15} />{tr('Session annotations')}</span>}>
         <form className="form-grid" onSubmit={submitAnnotation}>
           <div className="form-row">
-            <Field label="Tags (comma-separated, ASCII letters/digits/dashes)" hint="Up to 10 tags, e.g. refactor, perf, release-v2">
-              <input value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="perf, bugfix" />
+            <Field label={tr('Tags (comma-separated, ASCII letters/digits/dashes)')} hint={tr('Up to 10 tags, e.g. refactor, perf, release-v2')}>
+              <input value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder={tr('perf, bugfix')} />
             </Field>
-            <Field label="Bookmark">
+            <Field label={tr('Bookmark')}>
               <label className="check-field annotation-star-toggle">
                 <input type="checkbox" checked={starred} onChange={(e) => setStarred(e.target.checked)} />
-                <Star size={14} /> Star this session
+                <Star size={14} /> {tr('Star this session')}
               </label>
             </Field>
           </div>
-          <Field label="Short operational note (max 500 chars)" hint="Never paste prompts, secrets or source code.">
-            <textarea value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="High cache hit rate on multi-file refactor…" />
+          <Field label={tr('Short operational note (max 500 chars)')} hint={tr('Never paste prompts, secrets or source code.')}>
+            <textarea value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder={tr('High cache hit rate on multi-file refactor…')} />
           </Field>
           <div className="button-row">
-            <Button type="submit" disabled={saveAnnotation.isPending}><Save size={14} />Save annotation</Button>
+            <Button type="submit" disabled={saveAnnotation.isPending}><Save size={14} />{tr('Save annotation')}</Button>
             {savedMsg && <span className="muted-text">{savedMsg}</span>}
           </div>
         </form>
       </Card>
 
       <Card
-        title={<span><Wrench size={16} />Observed timeline</span>}
+        title={<span><Wrench size={16} />{tr('Observed timeline')}</span>}
         action={
           <div className="card-header-actions">
             <Tabs
-              label="Timeline filter"
+              label={tr('Timeline filter')}
               value={timelineFilter}
               onChange={(v) => setTimelineFilter(v as 'all' | 'tools' | 'errors')}
               items={[
-                { value: 'all', label: `All (${timeline?.items.length ?? 0})` },
-                { value: 'tools', label: 'Tools' },
-                { value: 'errors', label: 'Errors' },
+                { value: 'all', label: tr('All ({count})', { count: timeline?.items.length ?? 0 }) },
+                { value: 'tools', label: tr('Tools') },
+                { value: 'errors', label: tr('Errors') },
               ]}
             />
           </div>
         }
       >
-        <p className="section-description">Widths show relative observed durations; cumulative snapshots are not drawn as fake requests.</p>
+        <p className="section-description">{tr('Widths show relative observed durations; cumulative snapshots are not drawn as fake requests.')}</p>
         {filteredEvents.length ? (
           <div className="timeline-list">
             {filteredEvents.map((event) => (
               <div className="timeline-event" key={event.id}>
-                <div className="timeline-time">{formatDate(event.observed_at)}<small>{event.collection_method.replaceAll('_', ' ')}</small></div>
+                <div className="timeline-time">{formatDate(event.observed_at)}<small>{trCode(event.collection_method)}</small></div>
                 <div className="timeline-track">
                   <span
                     className={event.error_category ? 'timeline-bar error' : event.tool_category ? 'timeline-bar tool' : 'timeline-bar'}
@@ -378,18 +379,18 @@ export function SessionDetailPage() {
                   />
                 </div>
                 <div className="timeline-meta">
-                  <strong>{event.error_category ?? event.tool_category ?? 'Usage observation'}</strong>
+                  <strong>{event.error_category || event.tool_category ? trCode(event.error_category ?? event.tool_category!) : tr('Usage observation')}</strong>
                   <span>{event.duration_ms != null ? `${formatNumber(event.duration_ms)} ms` : formatNumber((event.input_tokens ?? 0) + (event.output_tokens ?? 0))}</span>
-                  <small>{formatNumber(event.input_tokens)} in · {formatNumber(event.output_tokens)} out · {event.data_quality}</small>
+                  <small>{(event.input_tokens ?? event.output_tokens) != null && `${tr('{input} in · {output} out', { input: formatNumber(event.input_tokens), output: formatNumber(event.output_tokens) })} · `}{trCode(event.data_quality)}</small>
                 </div>
               </div>
             ))}
           </div>
         ) : (
-          <EmptyState title="No matching timeline events" body="Session snapshots remain available above; adjust the timeline filter or check source granularity." />
+          <EmptyState title={tr('No matching timeline events')} body={tr('Session snapshots remain available above; adjust the timeline filter or check source granularity.')} />
         )}
       </Card>
-      <Notice>{timeline?.timing_note} Token generation speed is never inferred by dividing session tokens by total session duration.</Notice>
+      <Notice>{trServer(timeline?.timing_note ?? '')} {tr('Token generation speed is never inferred by dividing session tokens by total session duration.')}</Notice>
     </>
   )
 }

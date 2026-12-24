@@ -5,6 +5,7 @@ import { AriaComponent, DataZoomComponent, GridComponent, LegendComponent, Toolt
 import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart3, Table2 } from 'lucide-react'
 import { Button, DataTable } from './ui'
+import { tr } from '../lib/translate'
 
 echarts.use([BarChart, LineChart, AriaComponent, DataZoomComponent, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
@@ -20,7 +21,7 @@ const isDark = () => document.documentElement.classList.contains('dark')
 
 export interface ChartSeries { name: string; data: (number | null)[]; stack?: string; type?: 'line' | 'bar' }
 
-export function AnalyticsChart({ title, labels, series, height = 300, valueFormatter = String, sparse = false, max, tableHeaders = ['Series', ...series.map((item) => item.name)] }: { title: string; labels: string[]; series: ChartSeries[]; height?: number; /** Series that were measured at different moments: mark each point and join them. */ sparse?: boolean; max?: number; valueFormatter?: (value: number) => string; tableHeaders?: string[] }) {
+export function AnalyticsChart({ title, labels, series, height = 300, valueFormatter = String, sparse = false, max, tableHeaders = [tr('Series'), ...series.map((item) => item.name)] }: { title: string; labels: string[]; series: ChartSeries[]; height?: number; /** Series that were measured at different moments: mark each point and join them. */ sparse?: boolean; max?: number; valueFormatter?: (value: number) => string; tableHeaders?: string[] }) {
   const element = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
   const [table, setTable] = useState(false)
@@ -71,7 +72,7 @@ export function AnalyticsChart({ title, labels, series, height = 300, valueForma
     <div className="chart">
       <div className="chart-toolbar">
         <span>{title}</span>
-        <Button variant="ghost" size="sm" aria-label={table ? 'Show chart' : 'Show accessible data table'} title={table ? 'Show chart' : 'Show as table'} onClick={() => setTable(!table)}>{table ? <BarChart3 size={16} /> : <Table2 size={16} />}</Button>
+        <Button variant="ghost" size="sm" aria-label={table ? tr('Show chart') : tr('Show accessible data table')} title={table ? tr('Show chart') : tr('Show as table')} onClick={() => setTable(!table)}>{table ? <BarChart3 size={16} /> : <Table2 size={16} />}</Button>
       </div>
       {table
         ? <DataTable caption={title} headers={tableHeaders}>{labels.map((label, index) => <tr key={`${label}-${index}`}><td>{label}</td>{series.map((item) => <td key={item.name} data-label={item.name}>{item.data[index] == null ? '—' : valueFormatter(item.data[index] as number)}</td>)}</tr>)}</DataTable>

@@ -1,5 +1,7 @@
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { calendarDay, formatDate, formatMoneyMicros, formatNumber, weekdayName } from '../lib/format'
+import { calendarDay, formatDate, formatMoneyMicros, formatNumber, monthName, weekdayName } from '../lib/format'
+import { useI18n } from '../lib/i18n'
+import { tr, trn } from '../lib/translate'
 
 interface Cell { column: number; level: number; label: string; detail: string }
 interface Row { name: string; cells: Cell[] }
@@ -40,7 +42,7 @@ function HeatGrid({ label, summary, kind, rows, header }: { label: string; summa
         <span>{summary}</span>
         {cell
           ? <span className="heatmap-value"><strong>{cell.label}</strong> {cell.detail}</span>
-          : <span className="heatmap-legend" aria-hidden="true">Less <i className="heat-0" /><i className="heat-1" /><i className="heat-2" /><i className="heat-3" /><i className="heat-4" /> More</span>}
+          : <span className="heatmap-legend" aria-hidden="true">{tr('Less')} <i className="heat-0" /><i className="heat-1" /><i className="heat-2" /><i className="heat-3" /><i className="heat-4" /> {tr('More')}</span>}
       </div>
       <div className="heatmap-scroll" ref={(element) => { if (element && kind === 'calendar') element.scrollLeft = element.scrollWidth }}>
         <div
@@ -68,7 +70,8 @@ function HeatGrid({ label, summary, kind, rows, header }: { label: string; summa
 
 interface CalendarDay { day: string; tokens: number; harness_cost_micros?: number | null; observations?: number }
 
-export function ActivityCalendar({ days, from = calendarDay(90), to = calendarDay(), label = 'Daily token activity' }: { days: CalendarDay[]; from?: string; to?: string; label?: string }) {
+export function ActivityCalendar({ days, from = calendarDay(90), to = calendarDay(), label = tr('Daily token activity') }: { days: CalendarDay[]; from?: string; to?: string; label?: string }) {
+  const { locale } = useI18n()
   const { rows, header, active, total } = useMemo(() => {
     const byDay = new Map(days.map((item) => [item.day, item]))
     const maximum = Math.max(0, ...days.map((item) => item.tokens))
@@ -79,22 +82,23 @@ export function ActivityCalendar({ days, from = calendarDay(90), to = calendarDa
       const day = date.toISOString().slice(0, 10)
       const row = (date.getUTCDay() + 6) % 7
       if (row === 0 && total > 0) column++
-      if (date.getUTCDate() === 1) header.push({ column, text: new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' }).format(date) })
+      if (date.getUTCDate() === 1) header.push({ column, text: monthName(date) })
       const item = byDay.get(day)
       const tokens = item?.tokens ?? 0
       if (tokens > 0) active++
       total++
       const cost = item?.harness_cost_micros ? `, ${formatMoneyMicros(item.harness_cost_micros)}` : ''
-      rows[row]!.cells.push({ column, level: levelFor(tokens, maximum, [.2, .45, .75]), label: formatDate(day), detail: tokens > 0 ? `${formatNumber(tokens)} tokens${cost}` : 'No activity' })
+      rows[row]!.cells.push({ column, level: levelFor(tokens, maximum, [.2, .45, .75]), label: formatDate(day), detail: tokens > 0 ? trn(tokens, '{count} token', '{count} tokens', { count: formatNumber(tokens) }) + cost : tr('No activity') })
     }
     return { rows, header, active, total }
-  }, [days, from, to])
-  return <HeatGrid kind="calendar" label={label} summary={`${active} active days out of ${total}`} rows={rows} header={header} />
+  }, [days, from, to, locale])
+  return <HeatGrid kind="calendar" label={label} summary={tr('{active} active days out of {total}', { active, total })} rows={rows} header={header} />
 }
 
 interface PunchPoint { dow: number; hour: number; tokens: number; events: number }
 
 export function HourlyPunchcardHeatmap({ data }: { data: PunchPoint[] }) {
+  const { locale } = useI18n()
   const rows = useMemo(() => {
     const lookup = new Map(data.map((item) => [`${item.dow}-${item.hour}`, item]))
     const maximum = Math.max(0, ...data.map((item) => item.events))
@@ -102,10 +106,10 @@ export function HourlyPunchcardHeatmap({ data }: { data: PunchPoint[] }) {
       name: weekdayName(dow),
       cells: Array.from({ length: 24 }, (_, hour) => {
         const point = lookup.get(`${dow}-${hour}`)
-        return { column: hour + 1, level: levelFor(point?.events ?? 0, maximum, [.25, .5, .75]), label: `${weekdayName(dow)} ${String(hour).padStart(2, '0')}:00`, detail: `${point?.events ?? 0} events, ${formatNumber(point?.tokens ?? 0)} tokens` }
+        return { column: hour + 1, level: levelFor(point?.events ?? 0, maximum, [.25, .5, .75]), label: `${weekdayName(dow)} ${String(hour).padStart(2, '0')}:00`, detail: `${trn(point?.events ?? 0, '{count} event', '{count} events')}, ${trn(point?.tokens ?? 0, '{count} token', '{count} tokens', { count: formatNumber(point?.tokens ?? 0) })}` }
       }),
     }))
-  }, [data])
+  }, [data, locale])
   const header = Array.from({ length: 8 }, (_, index) => ({ column: index * 3 + 1, text: String(index * 3).padStart(2, '0') }))
-  return <HeatGrid kind="punchcard" label="Day and hour activity punchcard" summary="Events by weekday and hour" rows={rows} header={header} />
+  return <HeatGrid kind="punchcard" label={tr('Day and hour activity punchcard')} summary={tr('Events by weekday and hour')} rows={rows} header={header} />
 }

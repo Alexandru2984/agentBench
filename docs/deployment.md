@@ -64,7 +64,19 @@ Migrations are embedded and applied transactionally at startup. Back up before u
 
 ## Backup
 
-`deploy/backup.sh` uses `pg_dump --format=custom --no-owner --no-acl` and retains 14 daily backups by filename age. Supply database credentials through the protected environment and a project-owned backup directory. It touches only the AgentBench database. The script does not schedule itself: run it from a systemd timer or cron, and check that new files appear.
+`deploy/backup.sh` uses `pg_dump --format=custom --no-owner --no-acl`, checks that the dump can be read back, and removes dumps older than 14 days. It reads `AGENTBENCH_DATABASE_URL` or the `PG*` variables from the environment and touches only the AgentBench database.
+
+Install the daily timer:
+
+```bash
+sudo cp deploy/agentbench-backup.service deploy/agentbench-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now agentbench-backup.timer
+sudo systemctl start agentbench-backup.service      # first backup now
+systemctl list-timers agentbench-backup.timer
+```
+
+A failed run appears in `systemctl --failed` and in `journalctl -u agentbench-backup`. The dumps are on the same disk as the database, so copy them to another machine as well.
 
 Restore to an **isolated** database first:
 

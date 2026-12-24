@@ -30,7 +30,7 @@ export const projects = [
   { id: uuid(1, 5), name: 'docs-site', host: 'laptop', weight: 9 },
 ]
 
-const tools = ['file_read', 'command', 'file_edit', 'search', 'web'] as const
+const tools = ['read', 'shell', 'edit', 'search', 'web'] as const
 const tags = [['refactor'], ['bugfix', 'urgent'], ['tests'], ['migration'], ['spike']]
 
 // mulberry32: small, seeded and good enough for sample data.

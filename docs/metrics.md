@@ -17,7 +17,7 @@ Canonical processed total is `input + output + cache_read + cache_write`. Reason
 
 - **OpenCode:** input/output/reasoning/cache read/write are independent documented categories.
 - **Claude Code:** API usage input excludes cache read/creation according to official telemetry documentation.
-- **Codex:** documented input includes cached input, so canonical uncached input is input minus cached; reasoning remains included in output.
+- **Codex:** documented input includes cached input, and the live export also includes cache writes in it, so canonical uncached input is input minus both; reasoning remains included in output.
 - **Gemini:** mapped names depend on emitted official attributes; unsupported categories remain unavailable.
 
 Cache-hit ratio is cache read divided by input + cache read + cache write. This is a processed-token ratio, not context-window occupancy or guaranteed financial savings.

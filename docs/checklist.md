@@ -37,6 +37,7 @@ Status legend: `[ ]` pending, `[~]` in progress, `[x]` implemented and checked, 
 ## Phase 5 — Additional integrations
 - [x] Claude Code OTLP mapping and opt-in documentation (synthetic receiver tests; user exporter opt-in remains).
 - [x] Gemini CLI OTLP mapping and opt-in documentation (synthetic receiver tests; user exporter opt-in remains).
+- [x] Codex CLI OTLP mapping, verified with records from the real client and a synthetic model server.
 - [x] Codex official `exec --json` structured-export import, without invoking paid commands.
 - [x] Honest compatibility matrix.
 

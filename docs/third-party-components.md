@@ -23,4 +23,4 @@ No third-party source code has been copied into AgentBench adapters. Integration
 
 Transitive Go dependencies are pinned in `go.sum`; frontend dependencies are pinned in `web/package-lock.json`. Review `go list -m all` and `npm ls` for the complete resolved inventory. CI runs govulncheck and npm production audit. Copyright/license notices remain with dependencies; none are removed.
 
-OpenCode, Claude Code, Codex CLI and Gemini CLI are external products and are not bundled. Official documentation references do not grant rights to hosted services. ccusage parsers/code have not been copied. No application license has been selected by the implementation.
+OpenCode, Claude Code, Codex CLI and Gemini CLI are external products and are not bundled. Official documentation references do not grant rights to hosted services. ccusage parsers/code have not been copied. AgentBench itself is available under the MIT License.

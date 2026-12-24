@@ -2,6 +2,15 @@
 
 All notable changes are documented here in English.
 
+## 0.4.0 — 2026-12-25
+
+### Added
+
+- Live telemetry from Codex CLI over OTLP HTTP/JSON: tokens, cache, turns, tools, failures and retries.
+- Complete Romanian interface, including errors and notes from the server. The language follows the browser, can be changed on public pages, and changes without losing what is on the page.
+- MIT License.
+- A systemd timer for a daily database backup. `deploy/backup.sh` reads the server's own configuration and verifies each dump.
+
 ## 0.3.0 — 2026-12-24
 
 Deploy the server before the collectors: a 0.3.0 collector sends its UTC offset, which older servers reject. Migrations 006 to 010 run at startup.

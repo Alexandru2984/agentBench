@@ -22,7 +22,7 @@
 
 ### [LOW] O-03: private vulnerability reporting is off on GitHub
 
-- **Status:** open. It is a repository setting. `SECURITY.md` covers both cases.
+- **Status:** closed on 2026-12-25. The setting is on.
 
 ## Findings fixed in the source
 
@@ -74,7 +74,6 @@ Severity assumes the default configuration. Regression tests cover every item ex
 - A stolen collector credential can add false telemetry for its host until it is rotated. It cannot read anything.
 - `AGENTBENCH_ENCRYPTION_KEY` is in the server environment. Whoever controls the server can read stored secrets.
 - Two-factor authentication is optional and there is no policy that forces it.
-- No license is selected, so contributors and users have no defined rights.
 
 ## Verification
 

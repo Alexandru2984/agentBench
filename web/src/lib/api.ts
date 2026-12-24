@@ -1,3 +1,5 @@
+import { trServer } from './translate'
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); this.name = 'ApiError' }
 }
@@ -22,7 +24,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     const message = typeof body === 'object' && body && 'error' in body ? (body.error as { message?: string }).message : 'Request failed'
     const code = typeof body === 'object' && body && 'error' in body ? (body.error as { code?: string }).code : 'request_failed'
     if (response.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('agentbench:unauthorized'))
-    throw new ApiError(response.status, code ?? 'request_failed', message ?? 'Request failed')
+    throw new ApiError(response.status, code ?? 'request_failed', trServer(message ?? 'Request failed'))
   }
   return body as T
 }

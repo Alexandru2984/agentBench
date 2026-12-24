@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { gitFixture } from './env'
 
-test('filters, project Git, collectors, settings, administration and recovery are connected', async ({ page }) => {
+test('filters, project Git, collectors, settings, administration and recovery are connected', async ({ browser, page }) => {
   await page.goto('/login')
   await page.getByLabel('Email address').fill('owner@example.test')
   await page.getByLabel('Password', { exact: true }).fill('synthetic-e2e-password')
@@ -22,7 +22,7 @@ test('filters, project Git, collectors, settings, administration and recovery ar
   await page.getByRole('link', { name: 'Sessions', exact: true }).click()
   await page.getByRole('textbox', { name: 'Search sessions' }).fill('synthetic-model')
   await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(page.getByText('1 sessions')).toBeVisible()
+  await expect(page.getByText('1 session', { exact: true })).toBeVisible()
   await page.getByLabel('Sort sessions').selectOption('tokens')
   await expect(page.getByRole('link', { name: /synthetic-model/ })).toBeVisible()
 
@@ -64,14 +64,27 @@ test('filters, project Git, collectors, settings, administration and recovery ar
   await page.locator('select[name="locale"]').selectOption('ro')
   await page.locator('select[name="timezone"]').selectOption('Europe/Bucharest')
   await page.getByRole('button', { name: 'Save preferences' }).click()
-  await expect(page.getByText('Settings saved.')).toBeVisible()
+  await expect(page.getByText('Setările au fost salvate.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Prezentare generală' })).toBeVisible()
-  await page.getByRole('tab', { name: 'Retention & deletion' }).click()
-  await page.getByRole('button', { name: 'Run retention now' }).click()
-  await expect(page.getByText(/Retention completed:/)).toBeVisible()
+  await page.getByRole('tab', { name: 'Păstrare și ștergere' }).click()
+  await page.getByRole('button', { name: 'Rulează acum curățarea' }).click()
+  await expect(page.getByText(/Curățarea s-a încheiat/)).toBeVisible()
 
+  const device = await browser.newContext()
+  const second = await device.newPage()
+  await second.goto('/login')
+  await second.getByLabel('Email address').fill('owner@example.test')
+  await second.getByLabel('Password', { exact: true }).fill('synthetic-e2e-password')
+  await second.getByRole('button', { name: 'Sign in' }).click()
+  await expect(second.getByRole('heading', { name: 'Prezentare generală', level: 1 })).toBeVisible()
+  await device.close()
+
+  await page.getByRole('tab', { name: 'Preferințe' }).click()
+  await page.locator('select[name="locale"]').selectOption('en')
+  await page.getByRole('button', { name: 'Salvează preferințele' }).click()
+  await expect(page.getByText('Settings saved.')).toBeVisible()
   await page.getByRole('button', { name: 'Account', exact: true }).click()
-  await page.getByRole('button', { name: 'Deconectare' }).click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
   await page.getByRole('button', { name: 'Forgot password?' }).click()
   await page.getByLabel('Recovery email').fill('owner@example.test')

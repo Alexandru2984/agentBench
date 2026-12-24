@@ -66,7 +66,7 @@ test('authenticated observability and management workflows', async ({ page }) =>
   await page.getByRole('link', { name: 'Quality reports', exact: true }).click()
   await page.locator('input[name="file"]').setInputFiles({ name: 'synthetic.xml', mimeType: 'text/xml', buffer: Buffer.from('<testsuite tests="2" failures="0" errors="0" skipped="0"><testcase name="one"/><testcase name="two"/></testsuite>') })
   await page.getByRole('button', { name: 'Import summary' }).click()
-  await expect(page.getByText(/Summary imported: 2 tests/)).toBeVisible()
+  await expect(page.getByText(/Summary imported\. Tests: 2/)).toBeVisible()
 
   await page.getByRole('link', { name: 'Import & export', exact: true }).click()
   const downloadPromise = page.waitForEvent('download')

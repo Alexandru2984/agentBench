@@ -1,0 +1,25 @@
+[Unit]
+Description=AgentBench database backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=micu
+Group=micu
+EnvironmentFile=/home/micu/agentbench/.env
+ExecStart=/home/micu/agentbench/deploy/backup.sh /home/micu/agentbench/backups
+TimeoutStartSec=600
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+ReadWritePaths=/home/micu/agentbench/backups

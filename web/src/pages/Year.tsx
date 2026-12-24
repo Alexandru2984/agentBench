@@ -6,8 +6,9 @@ import { api } from '../lib/api'
 import { calendarDay, formatDate, formatDuration, formatHour, formatNumber, percent, weekdayName } from '../lib/format'
 import type { YearReview } from '../lib/types'
 import { ActivityCalendar } from '../components/Heatmap'
-import { cacheShare, ModelBars, plural } from '../components/Recap'
+import { cacheShare, dayCount, ModelBars } from '../components/Recap'
 import { Button, Card, EmptyState, ErrorState, LoadingState, PageHeader } from '../components/ui'
+import { tr, trn } from '../lib/translate'
 
 const posterWidth = 1080
 const posterHeight = 1350
@@ -24,9 +25,9 @@ function drawPoster(canvas: HTMLCanvasElement, review: YearReview) {
   }
   context.fillStyle = '#0c1512'
   context.fillRect(0, 0, posterWidth, posterHeight)
-  text(`${review.year} with coding agents`, 80, 150, 44, '#a9bab3')
+  text(tr('{year} with coding agents', { year: review.year }), 80, 150, 44, '#a9bab3')
   text(formatNumber(recap.tokens.total), 80, 330, 170, '#f1f6f3', 650)
-  text('tokens processed', 80, 395, 40, '#a9bab3')
+  text(tr('tokens processed'), 80, 395, 40, '#a9bab3')
   // One bar per week keeps the whole year readable at thumbnail size.
   const weeks = new Array<number>(53).fill(0)
   const start = Date.parse(`${recap.from}T00:00:00Z`)
@@ -42,10 +43,10 @@ function drawPoster(canvas: HTMLCanvasElement, review: YearReview) {
   })
   text(formatDate(recap.from), 80, 805, 26, '#a9bab3')
   const facts: [string, string][] = [
-    [String(recap.active_days), 'active days'],
-    [String(recap.longest_streak), 'day longest streak'],
-    [formatNumber(review.sessions), 'sessions'],
-    [percent(cacheShare(recap)), 'input from cache'],
+    [String(recap.active_days), trn(recap.active_days, 'active day', 'active days')],
+    [String(recap.longest_streak), trn(recap.longest_streak, 'day longest streak', 'days longest streak')],
+    [formatNumber(review.sessions), trn(review.sessions, 'session', 'sessions')],
+    [percent(cacheShare(recap)), tr('input from cache')],
   ]
   facts.forEach(([value, label], index) => {
     const x = 80 + (index % 2) * 470
@@ -54,7 +55,7 @@ function drawPoster(canvas: HTMLCanvasElement, review: YearReview) {
     text(label, x, y + 42, 30, '#a9bab3')
   })
   const top = recap.models?.[0]
-  if (top) text(`Most used model: ${top.model}`, 80, 1235, 32, '#f1f6f3')
+  if (top) text(tr('Most used model: {model}', { model: top.model }), 80, 1235, 32, '#f1f6f3')
   text('AgentBench', 80, 1290, 28, '#3ecfa4', 650)
 }
 
@@ -72,12 +73,12 @@ function Poster({ review }: { review: YearReview }) {
   }, 'image/png')
   return (
     <div className="poster">
-      <canvas ref={canvas} width={posterWidth} height={posterHeight} role="img" aria-label={`${review.year} summary: ${formatNumber(review.recap.tokens.total)} tokens, ${review.recap.active_days} active days`} />
+      <canvas ref={canvas} width={posterWidth} height={posterHeight} role="img" aria-label={tr('{year} summary. Tokens: {tokens}. Active days: {days}.', { year: review.year, tokens: formatNumber(review.recap.tokens.total), days: review.recap.active_days })} />
       <div>
-        <h2>Keep it, or show it off.</h2>
-        <p>The image is made in your browser. It has your totals and your most used model, and no project names.</p>
-        <Button onClick={download}><Download size={16} />Download image</Button>
-        <p>Prefer a live page? <Link to="/settings?tab=sharing" className="text-link">Create a public link</Link></p>
+        <h2>{tr('Keep it, or show it off.')}</h2>
+        <p>{tr('The image is made in your browser. It has your totals and your most used model, and no project names.')}</p>
+        <Button onClick={download}><Download size={16} />{tr('Download image')}</Button>
+        <p>{tr('Prefer a live page?')} <Link to="/settings?tab=sharing" className="text-link">{tr('Create a public link')}</Link></p>
       </div>
     </div>
   )
@@ -87,13 +88,13 @@ function slidesFor(review: YearReview): { id: string; content: ReactNode }[] {
   const { recap } = review
   const cached = cacheShare(recap)
   const slides = [
-    { id: 'Total', content: <><p className="story-kicker">{review.complete ? `In ${review.year}` : `So far in ${review.year}`}, your agents processed</p><p className="story-number">{formatNumber(recap.tokens.total)}</p><p className="story-text">tokens. {formatNumber(recap.tokens.output)} of them were written by {recap.tokens.models_used === 1 ? 'one model' : `${recap.tokens.models_used} models`}{cached != null && `, and ${percent(cached)} of the input came from cache`}.</p></> },
-    { id: 'Calendar', content: <><p className="story-kicker">You worked with agents on</p><p className="story-number">{plural(recap.active_days, 'day')}</p><ActivityCalendar days={recap.days} from={recap.from} to={recap.to} label={`${review.year} activity`} />{recap.busiest_day && <p className="story-text">The busiest was {formatDate(recap.busiest_day.day)}, with {formatNumber(recap.busiest_day.tokens)} tokens.</p>}</> },
-    { id: 'Streak', content: <><p className="story-kicker">Your longest streak was</p><p className="story-number">{plural(recap.longest_streak, 'day')}</p><p className="story-text">{recap.current_streak > 1 && !review.complete ? `You are on a ${recap.current_streak} day streak right now.` : 'Days off count too.'}</p></> },
+    { id: tr('Total'), content: <><p className="story-kicker">{tr(review.complete ? 'In {year}, your agents processed' : 'So far in {year}, your agents processed', { year: review.year })}</p><p className="story-number">{formatNumber(recap.tokens.total)}</p><p className="story-text">{trn(recap.tokens.models_used, 'tokens. {output} of them were written by one model.', 'tokens. {output} of them were written by {count} models.', { output: formatNumber(recap.tokens.output) })}{cached != null && ` ${tr('{value} of the input came from cache.', { value: percent(cached) })}`}</p></> },
+    { id: tr('Calendar'), content: <><p className="story-kicker">{tr('You worked with agents on')}</p><p className="story-number">{dayCount(recap.active_days)}</p><ActivityCalendar days={recap.days} from={recap.from} to={recap.to} label={tr('Activity in {year}', { year: review.year })} />{recap.busiest_day && <p className="story-text">{tr('The busiest was {date}, with {tokens} tokens.', { date: formatDate(recap.busiest_day.day), tokens: formatNumber(recap.busiest_day.tokens) })}</p>}</> },
+    { id: tr('Streak'), content: <><p className="story-kicker">{tr('Your longest streak was')}</p><p className="story-number">{dayCount(recap.longest_streak)}</p><p className="story-text">{recap.current_streak > 1 && !review.complete ? trn(recap.current_streak, 'You are on a {count} day streak right now.', 'You are on a {count} day streak right now.') : tr('Days off count too.')}</p></> },
   ]
-  if (recap.models?.length) slides.push({ id: 'Models', content: <><p className="story-kicker">The model you used most was</p><p className="story-name">{recap.models[0]!.model}</p><ModelBars models={recap.models} total={recap.tokens.total} /></> })
-  if (review.peak_hour != null && review.peak_weekday != null) slides.push({ id: 'Rhythm', content: <><p className="story-kicker">Most events happened around</p><p className="story-number">{formatHour(review.peak_hour)}</p><p className="story-text">Your most active weekday was {weekdayName(review.peak_weekday, 'long')}.{review.sessions > 0 && ` You ran ${plural(review.sessions, 'session')}`}{review.longest_session_seconds ? `, the longest lasting ${formatDuration(review.longest_session_seconds)}.` : review.sessions > 0 && '.'}</p></> })
-  slides.push({ id: 'Summary', content: <Poster review={review} /> })
+  if (recap.models?.length) slides.push({ id: tr('Models'), content: <><p className="story-kicker">{tr('The model you used most was')}</p><p className="story-name">{recap.models[0]!.model}</p><ModelBars models={recap.models} total={recap.tokens.total} /></> })
+  if (review.peak_hour != null && review.peak_weekday != null) slides.push({ id: tr('Rhythm'), content: <><p className="story-kicker">{tr('Most events happened around')}</p><p className="story-number">{formatHour(review.peak_hour)}</p><p className="story-text">{tr('Your most active weekday was {weekday}.', { weekday: weekdayName(review.peak_weekday, 'long') })}{review.sessions > 0 && ` ${trn(review.sessions, 'You ran {count} session.', 'You ran {count} sessions.', { count: formatNumber(review.sessions) })}`}{!!review.longest_session_seconds && ` ${tr('The longest lasted {duration}.', { duration: formatDuration(review.longest_session_seconds) })}`}</p></> })
+  slides.push({ id: tr('Summary'), content: <Poster review={review} /> })
   return slides
 }
 
@@ -111,12 +112,12 @@ function Story({ review }: { review: YearReview }) {
     return () => window.removeEventListener('keydown', listener)
   }, [slides.length])
   return (
-    <section className="story" aria-roledescription="carousel" aria-label={`${review.year} in review`}>
+    <section className="story" aria-roledescription="carousel" aria-label={tr('{year} in review', { year: review.year })}>
       <div className="story-progress">{slides.map((slide, position) => <button key={slide.id} type="button" className={position <= index ? 'done' : ''} aria-label={slide.id} aria-current={position === index ? 'step' : undefined} onClick={() => go(position)} />)}</div>
       <div className="story-slide" key={slides[index]!.id} aria-live="polite">{slides[index]!.content}</div>
       <div className="story-controls">
-        <Button variant="ghost" disabled={index === 0} onClick={() => go(index - 1)}><ArrowLeft size={16} />Back</Button>
-        <Button disabled={index === slides.length - 1} onClick={() => go(index + 1)}>Next<ArrowRight size={16} /></Button>
+        <Button variant="ghost" disabled={index === 0} onClick={() => go(index - 1)}><ArrowLeft size={16} />{tr('Back')}</Button>
+        <Button disabled={index === slides.length - 1} onClick={() => go(index + 1)}>{tr('Next')}<ArrowRight size={16} /></Button>
       </div>
     </section>
   )
@@ -129,11 +130,11 @@ export function YearPage() {
   return (
     <>
       <PageHeader
-        title="Year in review"
-        description="Your year with coding agents. Only you can see this page."
-        actions={<select className="compact-select" aria-label="Year" value={year} onChange={(event) => setYear(Number(event.target.value))}>{[0, 1, 2].map((offset) => <option key={offset} value={current - offset}>{current - offset}</option>)}</select>}
+        title={tr('Year in review')}
+        description={tr('Your year with coding agents. Only you can see this page.')}
+        actions={<select className="compact-select" aria-label={tr('Year')} value={year} onChange={(event) => setYear(Number(event.target.value))}>{[0, 1, 2].map((offset) => <option key={offset} value={current - offset}>{current - offset}</option>)}</select>}
       />
-      {isLoading ? <LoadingState /> : error ? <ErrorState error={error} retry={() => void refetch()} /> : data && (data.recap.tokens.total > 0 ? <Story key={data.year} review={data} /> : <Card><EmptyState title={`Nothing recorded in ${data.year}`} body="Collected or imported usage from that year will appear here." /></Card>)}
+      {isLoading ? <LoadingState /> : error ? <ErrorState error={error} retry={() => void refetch()} /> : data && (data.recap.tokens.total > 0 ? <Story key={data.year} review={data} /> : <Card><EmptyState title={tr('Nothing recorded in {year}', { year: data.year })} body={tr('Collected or imported usage from that year will appear here.')} /></Card>)}
     </>
   )
 }
