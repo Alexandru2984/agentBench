@@ -96,8 +96,10 @@ test('a language change keeps the current page as it is', async ({ page }) => {
 })
 
 test('the language can be changed before signing in and is remembered', async ({ page }) => {
+  // The wider system font is on screen until the web font arrives.
+  await page.route('**/*.woff2', (route) => route.abort())
   await page.goto('/welcome')
-  for (const width of [320, 390]) {
+  for (const width of [320, 371, 390]) {
     await page.setViewportSize({ width, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `overflow at ${width}`).toBeLessThanOrEqual(1)
   }

@@ -94,6 +94,12 @@
   .source-table tr { display: block; padding: 14px 0; border-bottom: 1px solid rgb(var(--line)); }
   .source-table td { display: block; padding: 0; border: 0; }
 }
+/* Leaves room for a wider system font until Geist has loaded. */
+@media (max-width: 430px) {
+  .landing-nav { gap: 6px; }
+  .landing-nav .wordmark { gap: 7px; font-size: 16px; }
+  .landing-nav .button { padding-inline: 9px; font-size: 14px; }
+}
 @media (max-width: 370px) {
   .landing-nav .language-switch { display: none; }
   .landing-nav .button { margin-left: auto; }
