@@ -43,7 +43,7 @@ func (s *Service) Notify(ctx context.Context, userID, dedupKey, severity, title,
 	if !enabled || s.apiKey == "" {
 		return nil
 	}
-	return s.sendEmail(ctx, email, title, message)
+	return s.sendEmail(ctx, email, title, message+"\n\nThis is an observed AgentBench notification, not a provider quota forecast.")
 }
 
 func (s *Service) SendPasswordReset(ctx context.Context, recipient, resetURL string) error {
@@ -54,7 +54,7 @@ func (s *Service) SendPasswordReset(ctx context.Context, recipient, resetURL str
 }
 
 func (s *Service) sendEmail(ctx context.Context, recipient, subject, message string) error {
-	payload, err := json.Marshal(map[string]any{"from": s.from, "to": []string{recipient}, "subject": subject, "text": message + "\n\nThis is an observed AgentBench notification, not a provider quota forecast."})
+	payload, err := json.Marshal(map[string]any{"from": s.from, "to": []string{recipient}, "subject": subject, "text": message})
 	if err != nil {
 		return err
 	}

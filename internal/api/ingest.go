@@ -66,6 +66,7 @@ func (s *Server) startWorkers(ctx context.Context) {
 		}
 	}()
 	go s.maintenanceLoop(ctx)
+	go s.webhookLoop(ctx)
 }
 
 func decodeStrict(c *gin.Context, destination any, maximum int64) error {

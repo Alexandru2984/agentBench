@@ -7,6 +7,7 @@ import { formatDate, setDisplayTimezone, timezoneOptions } from '../lib/format'
 import { useI18n } from '../lib/i18n'
 import { useApp } from '../components/Layout'
 import { TwoFactorCard } from '../components/TwoFactor'
+import { WebhooksCard } from '../components/Webhooks'
 import { Badge, Button, Card, DataTable, Dialog, Field, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { AuthSessionInfo, User } from '../lib/types'
 
@@ -254,6 +255,7 @@ export function SettingsPage() {
         </Card>
       )}
 
+      {tab === 'notifications' && <WebhooksCard />}
       {tab === 'notifications' && (
         <Card
           title={<span><Bell size={16} />Notification history</span>}

@@ -12,6 +12,10 @@ function totp(secret: string, step: number): string {
   return String((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
 
+// The server trusts its local proxy, so each spec signs in as a separate client
+// and stays within the real per-network sign-in limit.
+test.use({ extraHTTPHeaders: { 'X-Forwarded-For': '198.51.100.10' } })
+
 test('two-factor authentication and collector rotation work end to end', async ({ page }) => {
   const signIn = async () => {
     await page.goto('/login')

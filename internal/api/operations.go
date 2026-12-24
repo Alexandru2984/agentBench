@@ -221,7 +221,7 @@ func (s *Server) deleteData(c *gin.Context) {
 }
 
 // ownedTables lists every table a workspace purge clears. Children cascade.
-var ownedTables = []string{"usage_events", "agent_sessions", "daily_usage", "resource_samples", "git_snapshots", "quality_reports", "benchmark_runs", "benchmark_definitions", "quota_snapshots", "subscriptions", "pricing_rates", "budget_rules", "saved_views", "imports", "notifications", "projects", "collectors", "hosts"}
+var ownedTables = []string{"usage_events", "agent_sessions", "daily_usage", "resource_samples", "git_snapshots", "quality_reports", "benchmark_runs", "benchmark_definitions", "quota_snapshots", "subscriptions", "pricing_rates", "budget_rules", "webhooks", "saved_views", "imports", "notifications", "projects", "collectors", "hosts"}
 
 // deleteEverything removes a member account, or purges the workspace of the
 // owner. The owner row always survives: removing it would leave the instance

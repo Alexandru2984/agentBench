@@ -1,8 +1,9 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api, deleteRequest, jsonBody, patchBody } from '../lib/api'
 import { formatDuration, formatMoneyMicros, formatNumber, percent } from '../lib/format'
+import { BenchmarkSummary } from '../components/BenchmarkSummary'
 import { AnalyticsChart } from '../components/Chart'
 import { Badge, Button, Card, DataTable, Dialog, EmptyState, Field, LoadingState, Notice, PageHeader, Tabs } from '../components/ui'
 import type { BenchmarkDefinition, BenchmarkRun, SessionItem } from '../lib/types'
@@ -89,21 +90,6 @@ export function BenchmarksPage() {
 
   const completed = runs?.items.filter((run) => run.status === 'completed' || run.status === 'failed') ?? []
 
-  const matrix = useMemo(() => {
-    const groups = new Map<string, { benchmark: string; model: string; harness: string; count: number; passSum: number; passCount: number; durSum: number; durCount: number; tokSum: number; tokCount: number; interventions: number }>()
-    for (const run of runs?.items ?? []) {
-      const key = `${run.benchmark_id}::${run.harness}::${run.model}`
-      const cur = groups.get(key) ?? { benchmark: `${run.benchmark} v${run.benchmark_version}`, model: run.model, harness: run.harness, count: 0, passSum: 0, passCount: 0, durSum: 0, durCount: 0, tokSum: 0, tokCount: 0, interventions: 0 }
-      cur.count++
-      if (run.acceptance_rate != null) { cur.passSum += run.acceptance_rate; cur.passCount++ }
-      if (run.duration_seconds != null) { cur.durSum += run.duration_seconds; cur.durCount++ }
-      if (run.observed_tokens != null) { cur.tokSum += run.observed_tokens; cur.tokCount++ }
-      cur.interventions += run.human_interventions
-      groups.set(key, cur)
-    }
-    return [...groups.values()]
-  }, [runs])
-
   return (
     <>
       <PageHeader
@@ -125,7 +111,7 @@ export function BenchmarksPage() {
         items={[
           { value: 'definitions', label: 'Definitions' },
           { value: 'runs', label: 'Runs & comparisons' },
-          { value: 'matrix', label: 'Head-to-head matrix' },
+          { value: 'matrix', label: 'Model comparison' },
         ]}
       />
 
@@ -171,25 +157,7 @@ export function BenchmarksPage() {
           )}
         </>
       ) : view === 'matrix' ? (
-        <Card title="Head-to-head model comparison matrix">
-          {!matrix.length ? (
-            <EmptyState title="No runs to compare yet" body="Register runs across two or more models on the same benchmark definition to compare acceptance, duration, tokens and human interventions." />
-          ) : (
-            <DataTable caption="Benchmark model comparison matrix" headers={['Benchmark', 'Model / harness', 'Sample size', 'Mean acceptance', 'Mean duration', 'Mean tokens', 'Mean interventions']}>
-              {matrix.map((row) => (
-                <tr key={`${row.benchmark}-${row.harness}-${row.model}`}>
-                  <td data-label="Benchmark" className="table-primary">{row.benchmark}</td>
-                  <td data-label="Model / harness">{row.model}<small>{row.harness}</small></td>
-                  <td data-label="Sample size"><Badge tone={row.count >= 3 ? 'good' : 'warn'}>n={row.count}</Badge></td>
-                  <td data-label="Mean acceptance">{row.passCount ? percent(row.passSum / row.passCount) : '—'}</td>
-                  <td data-label="Mean duration">{row.durCount ? formatDuration(row.durSum / row.durCount) : '—'}</td>
-                  <td data-label="Mean tokens">{row.tokCount ? formatNumber(row.tokSum / row.tokCount) : '—'}</td>
-                  <td data-label="Mean interventions">{(row.interventions / row.count).toFixed(1)}</td>
-                </tr>
-              ))}
-            </DataTable>
-          )}
-        </Card>
+        <BenchmarkSummary />
       ) : (
         <>
           {completed.length > 0 && (

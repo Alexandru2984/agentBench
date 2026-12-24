@@ -23,6 +23,7 @@ import (
 	"github.com/Alexandru2984/agentbench/internal/notify"
 	"github.com/Alexandru2984/agentbench/internal/secretbox"
 	"github.com/Alexandru2984/agentbench/internal/store"
+	"github.com/Alexandru2984/agentbench/internal/webhook"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 )
@@ -50,6 +51,7 @@ type Server struct {
 	shutdown  context.CancelFunc
 	closeOnce sync.Once
 	secrets   *secretbox.Box
+	webhooks  webhookSender
 	jobs      sync.WaitGroup
 	jobSlots  chan struct{}
 	handler   http.Handler
@@ -64,7 +66,7 @@ func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets f
 	if err != nil {
 		logger.Error("encryption key rejected; encrypted features are disabled", "error", err)
 	}
-	s := &Server{cfg: cfg, secrets: secrets, store: database, auth: auth.New(database.Pool, auth.RetentionDefaults{ResourceDays: cfg.RetentionResourceDays, EventDays: cfg.RetentionEventDays, AggregateDays: cfg.RetentionAggregateDays}, secrets), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel, jobSlots: make(chan struct{}, 16)}
+	s := &Server{cfg: cfg, secrets: secrets, webhooks: webhook.NewClient(), store: database, auth: auth.New(database.Pool, auth.RetentionDefaults{ResourceDays: cfg.RetentionResourceDays, EventDays: cfg.RetentionEventDays, AggregateDays: cfg.RetentionAggregateDays}, secrets), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel, jobSlots: make(chan struct{}, 16)}
 	router.Use(s.requestMiddleware(), s.recoverPanics(), rejectMalformedQuery())
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		// Trusting nobody is the safe fallback for client address resolution.
@@ -152,6 +154,7 @@ func (s *Server) routes(router *gin.Engine) {
 	private.GET("/analytics/dimensions", s.dimensionAnalytics)
 	private.GET("/analytics/subscriptions", s.subscriptionAnalytics)
 	private.GET("/analytics/insights", s.analyticsInsights)
+	private.GET("/analytics/forecast", s.forecast)
 	private.GET("/sessions", s.listSessions)
 	private.GET("/sessions/:id", s.sessionDetail)
 	private.GET("/sessions/:id/timeline", s.sessionTimeline)
@@ -169,6 +172,11 @@ func (s *Server) routes(router *gin.Engine) {
 	private.POST("/budgets", s.createBudget)
 	private.PATCH("/budgets/:id", s.updateBudget)
 	private.DELETE("/budgets/:id", s.deleteBudget)
+	private.GET("/webhooks", s.listWebhooks)
+	private.POST("/webhooks", s.createWebhook)
+	private.PATCH("/webhooks/:id", s.updateWebhook)
+	private.DELETE("/webhooks/:id", s.deleteWebhook)
+	private.POST("/webhooks/:id/test", s.testWebhook)
 	private.GET("/saved-views", s.listSavedViews)
 	private.POST("/saved-views", s.createSavedView)
 	private.DELETE("/saved-views/:id", s.deleteSavedView)
@@ -193,6 +201,7 @@ func (s *Server) routes(router *gin.Engine) {
 	private.GET("/quotas", s.listQuotas)
 	private.POST("/quotas", s.createQuota)
 	private.GET("/benchmarks", s.listBenchmarks)
+	private.GET("/benchmarks/summary", s.benchmarkSummary)
 	private.POST("/benchmarks", s.createBenchmark)
 	private.DELETE("/benchmarks/:id", s.deleteBenchmark)
 	private.GET("/benchmark-runs", s.listBenchmarkRuns)

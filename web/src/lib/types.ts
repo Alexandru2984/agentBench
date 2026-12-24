@@ -263,3 +263,36 @@ export interface InsightsResponse {
   highlights: { id: string; tone: 'good' | 'warn' | 'info'; title: string; body: string }[]
   methodology: string
 }
+
+export interface ForecastResponse {
+  month: string
+  month_end: string
+  month_to_date: { tokens: number; cost_micros: number }
+  tokens: { projected: number; low: number; high: number } | null
+  cost_micros: { projected: number; low: number; high: number } | null
+  history_days: number
+  minimum_history_days: number
+  anomalies: { date: string; tokens: number; median: number; ratio: number; score: number }[]
+  method: string
+}
+
+export interface Spread { median: number; q1: number; q3: number; n: number }
+
+export interface BenchmarkGroup {
+  benchmark_id: string
+  benchmark: string
+  benchmark_version: number
+  harness: string
+  provider: string
+  model: string
+  runs: number
+  successes: number
+  success_rate: number
+  success_low: number
+  success_high: number
+  duration_seconds: Spread | null
+  tokens: Spread | null
+  cost_micros: Spread | null
+  interventions: Spread | null
+  pareto: boolean
+}

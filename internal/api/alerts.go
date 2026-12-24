@@ -7,12 +7,14 @@ import (
 )
 
 func (s *Server) runAlerts(ctx context.Context) {
-	rows, err := s.store.Pool.Query(ctx, `SELECT id,user_id,name FROM collectors WHERE enabled AND revoked_at IS NULL AND COALESCE(last_heartbeat_at,created_at)<now()-interval '5 minutes'`)
+	rows, err := s.store.Pool.Query(ctx, `SELECT id,user_id,name,COALESCE(last_heartbeat_at,created_at) FROM collectors WHERE enabled AND revoked_at IS NULL AND COALESCE(last_heartbeat_at,created_at)<now()-interval '5 minutes'`)
 	if err == nil {
 		for rows.Next() {
 			var id, userID, name string
-			if rows.Scan(&id, &userID, &name) == nil {
-				_ = s.notifier.Notify(ctx, userID, "collector-offline:"+id, "warning", "Collector offline", fmt.Sprintf("Collector %s has not sent a heartbeat for more than five minutes.", name), time.Hour)
+			var lastSeen time.Time
+			if rows.Scan(&id, &userID, &name, &lastSeen) == nil {
+				// Keyed by the last heartbeat: one alert per outage, not one per hour.
+				_ = s.notifier.Notify(ctx, userID, fmt.Sprintf("collector-offline:%s:%d", id, lastSeen.Unix()), "warning", "Collector offline", fmt.Sprintf("Collector %s has not sent a heartbeat for more than five minutes.", name), 365*24*time.Hour)
 			}
 		}
 		rows.Close()

@@ -471,3 +471,48 @@ details p, details ul { line-height: 1.6; }
 .recovery-codes li { padding: 10px; border: 1px solid rgb(var(--line)); border-radius: 8px; text-align: center; font-size: 14px; }
 .snippet { margin: 0 0 14px; }
 .snippet figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+
+/* Forecast, webhooks and benchmark comparison */
+.forecast-value { font-size: 30px; font-weight: 680; letter-spacing: -.02em; }
+.forecast-value small { margin-left: 8px; color: rgb(var(--muted)); font-size: 13px; font-weight: 450; letter-spacing: 0; }
+.forecast-track { position: relative; height: 10px; margin: 16px 0; border-radius: 6px; background: rgb(var(--line) / .55); overflow: hidden; }
+.forecast-track span { position: absolute; top: 0; bottom: 0; }
+.forecast-observed { left: 0; border-radius: 6px 0 0 6px; background: rgb(var(--accent)); }
+.forecast-range { background: rgb(var(--accent) / .28); }
+.forecast-marker { width: 3px; margin-left: -2px; background: rgb(var(--ink)); }
+.forecast-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; margin: 0; }
+.forecast-facts dt, .comparison-row dt { color: rgb(var(--muted)); font-size: 12px; }
+.forecast-facts dd, .comparison-row dd { margin: 2px 0 0; font-weight: 600; }
+.spike-list { display: grid; gap: 8px; margin: 16px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.spike-list li { display: flex; align-items: center; gap: 8px; }
+.spike-list svg { color: rgb(var(--warn)); flex-shrink: 0; }
+.spike-list strong { margin-left: auto; }
+.method-note { margin-top: 14px; color: rgb(var(--muted)); font-size: 12px; line-height: 1.6; }
+.webhook-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.webhook-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid rgb(var(--line)); }
+.webhook-name { display: grid; gap: 2px; min-width: 0; }
+.webhook-name small { color: rgb(var(--muted)); overflow-wrap: anywhere; }
+.webhook-name small.negative { color: rgb(var(--danger)); }
+.comparison-list { display: grid; gap: 4px; }
+.comparison-row { padding: 16px 0; border-top: 1px solid rgb(var(--line)); }
+.comparison-row header { display: flex; justify-content: space-between; gap: 12px; }
+.comparison-row header small, .comparison-row dd small { display: block; color: rgb(var(--muted)); font-size: 12px; font-weight: 450; }
+.comparison-badges { display: flex; align-items: flex-start; gap: 6px; }
+.comparison-row dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; margin: 0; }
+.interval { position: relative; height: 8px; margin: 14px 0; border-radius: 4px; background: rgb(var(--line) / .5); }
+.interval span { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: rgb(var(--accent) / .35); }
+.interval i { position: absolute; top: -3px; width: 4px; height: 14px; margin-left: -2px; border-radius: 2px; background: rgb(var(--accent)); }
+.frontier { margin: 4px 0 20px; }
+.frontier-plot { position: relative; height: 220px; margin: 14px 10px 8px; border-left: 1px solid rgb(var(--line)); border-bottom: 1px solid rgb(var(--line)); }
+.frontier-point { position: absolute; display: flex; align-items: center; gap: 6px; height: 0; font-size: 12px; white-space: nowrap; color: rgb(var(--muted)); }
+.frontier-point i { width: 11px; height: 11px; margin-left: -5px; border: 2px solid rgb(var(--muted)); border-radius: 50%; background: rgb(var(--panel)); flex-shrink: 0; }
+.frontier-point b { font-weight: 550; }
+.frontier-point.efficient { color: rgb(var(--ink)); }
+.frontier-point.efficient i { border-color: rgb(var(--accent)); background: rgb(var(--accent)); }
+.frontier-point.flip { flex-direction: row-reverse; transform: translateX(-100%); }
+.frontier-point.flip i { margin: 0 -6px 0 0; }
+.frontier figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; color: rgb(var(--muted)); font-size: 12px; }
+@media (max-width: 720px) {
+  .webhook-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .webhook-list select { width: 100%; }
+}

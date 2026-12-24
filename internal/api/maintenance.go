@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -30,24 +32,25 @@ func (s *Server) maintenanceLoop(ctx context.Context) {
 }
 
 func (s *Server) runMaintenance(ctx context.Context) {
-	rows, err := s.store.Pool.Query(ctx, `SELECT user_id::text FROM settings`)
+	rows, err := s.store.Pool.Query(ctx, `SELECT s.user_id::text,u.timezone FROM settings s JOIN users u ON u.id=s.user_id`)
 	if err != nil {
 		s.logger.Error("retention schedule failed", "error", err)
 		return
 	}
-	var users []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			users = append(users, id)
-		}
+	type account struct{ ID, Timezone string }
+	accounts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[account])
+	if err != nil {
+		s.logger.Error("retention schedule failed", "error", err)
+		return
 	}
-	rows.Close()
-	for _, userID := range users {
+	for _, user := range accounts {
 		if ctx.Err() != nil {
 			return
 		}
-		if _, err := s.applyRetention(ctx, userID); err != nil {
+		if err := s.notifySpike(ctx, user.ID, user.Timezone); err != nil {
+			s.logger.Error("usage spike check failed", "error", err)
+		}
+		if _, err := s.applyRetention(ctx, user.ID); err != nil {
 			s.logger.Error("scheduled retention failed", "error", err)
 		}
 	}

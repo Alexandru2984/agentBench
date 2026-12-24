@@ -7,6 +7,7 @@ import { formatMoneyMicros, formatMoneyMinor, formatNumber, percent } from '../l
 import { useFilterQuery, useIsAdmin } from '../components/Layout'
 import { AnalyticsChart } from '../components/Chart'
 import { ActivityCalendarHeatmap, HourlyPunchcardHeatmap } from '../components/Heatmap'
+import { ForecastCard } from '../components/Forecast'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { BudgetRule, DimensionItem, InsightsResponse, Overview, TokenPoint } from '../lib/types'
 
@@ -195,6 +196,8 @@ export function OverviewPage() {
                   <EmptyState />
                 )}
               </Card>
+
+              <ForecastCard query={query} />
 
               <Card title="Workspace health">
                 <div className="health-list">
