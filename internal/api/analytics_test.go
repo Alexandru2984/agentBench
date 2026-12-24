@@ -6,15 +6,25 @@ import (
 )
 
 func TestParseDateRangeBoundaries(t *testing.T) {
-	day, err := parseDate("2026-10-25", true)
+	day, err := parseDate("2026-10-25", true, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if day.Hour() != 23 || day.Minute() != 59 {
 		t.Fatalf("unexpected day end: %s", day)
 	}
-	if _, err := parseDate("not-a-date", false); err == nil {
+	if _, err := parseDate("not-a-date", false, time.UTC); err == nil {
 		t.Fatal("invalid date accepted")
+	}
+	// 2026-10-25 has 25 hours in Bucharest because daylight saving time ends.
+	bucharest, err := time.LoadLocation("Europe/Bucharest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, _ := parseDate("2026-10-25", false, bucharest)
+	to, _ := parseDate("2026-10-25", true, bucharest)
+	if from.Hour() != 21 || to.Sub(from) != 25*time.Hour-time.Microsecond {
+		t.Fatalf("local day resolved to %s - %s", from, to)
 	}
 }
 

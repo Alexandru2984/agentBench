@@ -109,5 +109,8 @@ func (s *Server) resources(c *gin.Context) {
 			items = append(items, gin.H{"observed_at": observed, "host_id": hostID, "cpu_percent": cpu, "memory_used_bytes": memory, "memory_total_bytes": total, "load_1": load, "disk_available_bytes": disk, "process_count": processes, "agent_cpu_percent": agentCPU, "agent_rss_bytes": agentRSS, "attribution": attribution, "agent_io_read_bytes": agentRead, "agent_io_write_bytes": agentWrite, "agent_io_read_ops": agentReadOps, "agent_io_write_ops": agentWriteOps, "host_io_read_bytes": hostRead, "host_io_write_bytes": hostWrite, "agent_io_read_delta_bytes": agentReadDelta, "agent_io_write_delta_bytes": agentWriteDelta, "host_io_read_delta_bytes": hostReadDelta, "host_io_write_delta_bytes": hostWriteDelta})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "attribution_note": "Host metrics are not session metrics. Shared agent process resources are reported only at harness level and never counted once per session.", "io_note": "Agent counters are logical process I/O from procfs; host counters are OS block-layer bytes from base devices in /proc/diskstats. Deltas are per-sample, not daily totals. Counter resets fall back to the new cumulative value. These are not physical NAND writes or SSD wear measurements."})
 }

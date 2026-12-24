@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDuration, formatMoneyMicros, formatNumber, isRecentlyObserved, safeExternalURL } from './format'
+import { calendarDay, formatDate, formatDuration, formatMoneyMicros, formatNumber, isRecentlyObserved, safeExternalURL, setDisplayTimezone, timezoneOptions } from './format'
 
 describe('metric formatting', () => {
   it('keeps unknown values visibly unavailable', () => {
@@ -11,6 +11,16 @@ describe('metric formatting', () => {
     expect(formatDuration(null)).toBe('—')
     expect(formatDuration(59)).toBe('59s')
     expect(formatDuration(61)).toBe('1m 1s')
+  })
+  it('keeps calendar dates stable and honours any valid timezone', () => {
+    setDisplayTimezone('America/New_York')
+    expect(formatDate('2026-12-25')).toBe('Dec 25, 2026')
+    expect(formatDate('2026-12-25T02:00:00Z', false)).toBe('Dec 24, 2026')
+    expect(calendarDay(0, Date.parse('2026-12-25T02:00:00Z'))).toBe('2026-12-24')
+    expect(calendarDay(24, Date.parse('2026-12-25T02:00:00Z'))).toBe('2026-11-30')
+    setDisplayTimezone('Mars/Olympus')
+    expect(formatDate('2026-12-25T02:00:00Z', false)).toBe('Dec 25, 2026')
+    expect(timezoneOptions('Asia/Tokyo').slice(0, 2)).toEqual(['UTC', 'Asia/Tokyo'])
   })
   it('distinguishes recent and stale observations', () => {
     expect(isRecentlyObserved(new Date().toISOString())).toBe(true)

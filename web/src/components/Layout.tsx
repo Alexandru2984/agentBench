@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, deleteRequest, jsonBody } from '../lib/api'
-import { formatDate } from '../lib/format'
+import { calendarDay, formatDate } from '../lib/format'
 import { useI18n, setDisplayTimezone, type MessageKey } from '../lib/i18n'
 import type { Project, SavedView, User } from '../lib/types'
 import { Badge, Button, Dialog } from './ui'
@@ -23,19 +23,9 @@ export interface Filters {
   host: string
 }
 
-const daysAgoISO = (days: number) => {
-  const date = new Date()
-  date.setDate(date.getDate() - days)
-  return date.toISOString().slice(0, 10)
-}
-
-const todayISO = () => new Date().toISOString().slice(0, 10)
-
-const ytdStartISO = () => `${new Date().getUTCFullYear()}-01-01`
-
 const defaultFilters = (): Filters => ({
-  from: daysAgoISO(30),
-  to: todayISO(),
+  from: calendarDay(30),
+  to: calendarDay(),
   provider: '',
   model: '',
   harness: '',
@@ -117,7 +107,10 @@ interface NotificationItem {
 }
 
 export function AppProviders({ user, setUser, children }: { user: User; setUser: (user: User | null) => void; children: ReactNode }) {
-  const [filters, setFilters] = useState<Filters>(defaultFilters)
+  const [filters, setFilters] = useState<Filters>(() => {
+    setDisplayTimezone(user.timezone)
+    return defaultFilters()
+  })
   const query = useMemo(() => {
     const params = new URLSearchParams()
     Object.entries(filters).forEach(([key, value]) => {
@@ -292,12 +285,12 @@ export function Layout() {
   const hasActiveFilters = Object.entries(filters).some(([k, v]) => k !== 'from' && k !== 'to' && Boolean(v))
 
   const datePresets = [
-    { label: 'Today', from: todayISO(), to: todayISO() },
-    { label: '7D', from: daysAgoISO(7), to: todayISO() },
-    { label: '14D', from: daysAgoISO(14), to: todayISO() },
-    { label: '30D', from: daysAgoISO(30), to: todayISO() },
-    { label: '90D', from: daysAgoISO(90), to: todayISO() },
-    { label: 'YTD', from: ytdStartISO(), to: todayISO() },
+    { label: 'Today', from: calendarDay(), to: calendarDay() },
+    { label: '7D', from: calendarDay(7), to: calendarDay() },
+    { label: '14D', from: calendarDay(14), to: calendarDay() },
+    { label: '30D', from: calendarDay(30), to: calendarDay() },
+    { label: '90D', from: calendarDay(90), to: calendarDay() },
+    { label: 'YTD', from: `${calendarDay().slice(0, 4)}-01-01`, to: calendarDay() },
   ]
 
   return (

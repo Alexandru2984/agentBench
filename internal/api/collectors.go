@@ -40,6 +40,9 @@ func (s *Server) listHosts(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "name": name, "pseudonym": pseudonym, "created_at": created})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
@@ -89,6 +92,9 @@ func (s *Server) listCollectors(c *gin.Context) {
 			}
 			items = append(items, gin.H{"id": id, "name": name, "host_id": hostID, "host_name": hostName, "token_prefix": prefix, "version": version, "enabled": enabled, "last_heartbeat_at": heartbeat, "last_error": lastError, "created_at": created, "revoked_at": revoked, "status": status})
 		}
+	}
+	if s.rowsFailed(c, rows) {
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }

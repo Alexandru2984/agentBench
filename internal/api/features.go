@@ -81,6 +81,9 @@ func (s *Server) listSavedViews(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "name": name, "route": route, "filters": filters, "created_at": created})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 

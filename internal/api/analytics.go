@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+var timezonePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+/-]{0,63}$`)
 
 type dateRange struct {
 	From time.Time
@@ -21,35 +24,47 @@ type dateRange struct {
 func parseDateRange(c *gin.Context) (dateRange, bool) {
 	now := time.Now().UTC()
 	result := dateRange{From: now.AddDate(0, 0, -30), To: now}
+	location := viewerLocation(c)
 	var err error
 	if value := c.Query("from"); value != "" {
-		result.From, err = parseDate(value, false)
+		result.From, err = parseDate(value, false, location)
 		if err != nil {
 			respondError(c, http.StatusBadRequest, "invalid_date_range", "Invalid from date; use YYYY-MM-DD or RFC3339")
 			return result, false
 		}
 	}
 	if value := c.Query("to"); value != "" {
-		result.To, err = parseDate(value, true)
+		result.To, err = parseDate(value, true, location)
 		if err != nil {
 			respondError(c, http.StatusBadRequest, "invalid_date_range", "Invalid to date; use YYYY-MM-DD or RFC3339")
 			return result, false
 		}
 	}
-	if result.From.After(result.To) || result.To.Sub(result.From) > 366*24*time.Hour {
+	if result.From.After(result.To) || result.To.Sub(result.From) > 367*24*time.Hour {
 		respondError(c, http.StatusBadRequest, "invalid_date_range", "Date range must be chronological and no longer than 366 days")
 		return result, false
 	}
 	return result, true
 }
 
-func parseDate(value string, end bool) (time.Time, error) {
+// viewerLocation makes calendar dates mean days in the viewer's timezone, the
+// same days that analytics buckets use.
+func viewerLocation(c *gin.Context) *time.Location {
+	location, err := time.LoadLocation(userTimezone(currentIdentity(c).User.Timezone))
+	if err != nil {
+		return time.UTC
+	}
+	return location
+}
+
+func parseDate(value string, end bool, location *time.Location) (time.Time, error) {
 	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
 		return parsed.UTC(), nil
 	}
-	parsed, err := time.Parse("2006-01-02", value)
+	parsed, err := time.ParseInLocation("2006-01-02", value, location)
 	if end {
-		parsed = parsed.Add(24*time.Hour - time.Nanosecond)
+		// PostgreSQL stores microseconds; a nanosecond would round into the next day.
+		parsed = parsed.AddDate(0, 0, 1).Add(-time.Microsecond)
 	}
 	return parsed.UTC(), err
 }
@@ -59,23 +74,28 @@ func sha256Sum(value string) string {
 	return hex.EncodeToString(hash[:])
 }
 
+// userTimezone returns a zone name that is safe to embed in SQL. The strict
+// pattern excludes quotes and whitespace; unknown names fall back to UTC.
 func userTimezone(tz string) string {
-	if tz == "UTC" {
+	if !timezonePattern.MatchString(tz) {
 		return "UTC"
 	}
-	return "Europe/Bucharest"
+	if _, err := time.LoadLocation(tz); err != nil {
+		return "UTC"
+	}
+	return tz
 }
 
 func combinedUsageSQL(tz string) string {
 	zone := userTimezone(tz)
 	return `WITH daily AS (
-	SELECT d.day::timestamptz AS observed_at,d.provider,d.model,d.harness,d.host_id,d.project_id,d.input_tokens,d.output_tokens,d.cache_read_tokens,d.cache_write_tokens,d.reasoning_tokens,d.sessions,d.prompts,d.steps,d.harness_cost_micros,d.source,d.data_quality
+	SELECT (d.day::timestamp AT TIME ZONE '` + zone + `') AS observed_at,d.provider,d.model,d.harness,d.host_id,d.project_id,d.input_tokens,d.output_tokens,d.cache_read_tokens,d.cache_write_tokens,d.reasoning_tokens,d.sessions,d.prompts,d.steps,d.harness_cost_micros,d.source,d.data_quality
 	FROM daily_usage d WHERE d.user_id=$1 AND d.day>=($2::timestamptz AT TIME ZONE '` + zone + `')::date AND d.day<=($3::timestamptz AT TIME ZONE '` + zone + `')::date
 ), detailed AS (
 	SELECT e.observed_at,e.provider,e.model,e.harness,e.host_id,e.project_id,e.input_tokens,e.output_tokens,e.cache_read_tokens,e.cache_write_tokens,e.reasoning_tokens,NULL::bigint AS sessions,NULL::bigint AS prompts,e.request_count AS steps,e.harness_cost_micros,e.source,e.data_quality
 	FROM usage_events e WHERE e.user_id=$1 AND e.observed_at BETWEEN $2 AND $3
 	AND NOT (e.source='opencode-api' AND e.collection_method='session_snapshot' AND EXISTS(SELECT 1 FROM daily_usage d WHERE d.user_id=e.user_id AND d.source='opencode-stats' AND d.day=(e.observed_at AT TIME ZONE '` + zone + `')::date))
-	AND NOT (e.source LIKE '%-otel-metrics' AND (e.input_tokens IS NOT NULL OR e.output_tokens IS NOT NULL OR e.cache_read_tokens IS NOT NULL OR e.cache_write_tokens IS NOT NULL) AND EXISTS(SELECT 1 FROM usage_events l WHERE l.user_id=e.user_id AND l.session_id=e.session_id AND l.source=replace(e.source,'-metrics','-logs') AND (l.observed_at AT TIME ZONE '` + zone + `')::date=(e.observed_at AT TIME ZONE '` + zone + `')::date))
+	AND NOT (e.source LIKE '%-otel-metrics' AND EXISTS(SELECT 1 FROM usage_events l WHERE l.user_id=e.user_id AND l.session_id=e.session_id AND l.source=replace(e.source,'-metrics','-logs') AND (l.observed_at AT TIME ZONE '` + zone + `')::date=(e.observed_at AT TIME ZONE '` + zone + `')::date))
 ), combined AS (SELECT * FROM daily UNION ALL SELECT * FROM detailed) `
 }
 
@@ -101,7 +121,12 @@ func (s *Server) overview(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, "analytics_failed", "Unable to calculate overview")
 		return
 	}
-	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(DISTINCT source||':'||external_id) FROM agent_sessions WHERE user_id=$1 AND (started_at BETWEEN $2 AND $3 OR last_event_at BETWEEN $2 AND $3)`, identity.User.ID, rangeValue.From, rangeValue.To).Scan(&totals.Sessions)
+	var err error
+	totals.Sessions, err = s.countSessions(c, identity.User.ID, rangeValue)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "analytics_failed", "Unable to count sessions")
+		return
+	}
 	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM agent_sessions WHERE user_id=$1 AND last_event_at>now()-interval '15 minutes' AND status NOT IN ('completed','interrupted')`, identity.User.ID).Scan(&totals.Active)
 	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM projects WHERE user_id=$1`, identity.User.ID).Scan(&totals.Projects)
 	var collectorsOnline int
@@ -131,17 +156,24 @@ func (s *Server) overview(c *gin.Context) {
 func analyticsFilters(c *gin.Context, userID string, rangeValue dateRange) (string, []any) {
 	args := []any{userID, rangeValue.From, rangeValue.To}
 	clauses := ""
-	for index, item := range []struct {
+	for _, item := range []struct {
 		query  string
 		column string
 	}{{"provider", "combined.provider"}, {"model", "combined.model"}, {"harness", "combined.harness"}, {"project", "combined.project_id::text"}, {"host", "combined.host_id::text"}} {
-		if value := strings.TrimSpace(c.Query(item.query)); value != "" && len(value) <= 256 {
+		if value := strings.TrimSpace(c.Query(item.query)); value != "" {
 			args = append(args, value)
 			clauses += fmt.Sprintf(" AND %s=$%d", item.column, len(args))
 		}
-		_ = index
 	}
 	return clauses, args
+}
+
+// countSessions applies the same filters as the token totals shown next to it.
+func (s *Server) countSessions(c *gin.Context, userID string, rangeValue dateRange) (int64, error) {
+	filters, args := analyticsFilters(c, userID, rangeValue)
+	var count int64
+	err := s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM agent_sessions combined WHERE user_id=$1 AND coalesce(last_event_at,started_at,created_at)>=$2 AND coalesce(started_at,last_event_at,created_at)<=$3`+filters, args...).Scan(&count)
+	return count, err
 }
 
 func (s *Server) tokenAnalytics(c *gin.Context) {
@@ -174,6 +206,9 @@ func (s *Server) tokenAnalytics(c *gin.Context) {
 			return
 		}
 		series = append(series, tokenPoint(bucketTime, input, output, read, write, reasoning, steps, cost, observations))
+	}
+	if s.rowsFailed(c, rows) {
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"series": series, "bucket": bucket, "range": rangeValue, "timezone": tz, "definitions": gin.H{"total_processed": "input + output + cache read + cache write; reasoning is not added again because sources commonly include it in output", "cache_hit_ratio": "cache read / (input + cache read + cache write), when denominator is observed", "source_precedence": "OpenCode daily official stats replace same-day cumulative session snapshots to prevent double counting"}})
 }
@@ -248,6 +283,9 @@ func (s *Server) dimensionAnalytics(c *gin.Context) {
 			items = append(items, gin.H{"label": label, "tokens": gin.H{"input": input, "output": output, "cache_read": read, "cache_write": write, "reasoning": reasoning, "total_processed": totalProcessed(input, output, read, write)}, "steps": steps, "harness_cost_micros": cost, "sources": sources})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"dimension": dimension, "items": items, "caveat": "Token volume and tool counts are not measures of code quality or productivity."})
 }
 
@@ -264,7 +302,7 @@ func (s *Server) listSessions(c *gin.Context) {
 		}
 	}
 	if fromVal := strings.TrimSpace(c.Query("from")); fromVal != "" {
-		parsedFrom, err := parseDate(fromVal, false)
+		parsedFrom, err := parseDate(fromVal, false, viewerLocation(c))
 		if err != nil {
 			respondError(c, http.StatusBadRequest, "invalid_date_range", "Invalid from date; use YYYY-MM-DD or RFC3339")
 			return
@@ -273,7 +311,7 @@ func (s *Server) listSessions(c *gin.Context) {
 		where += fmt.Sprintf(" AND COALESCE(s.last_event_at,s.started_at,s.created_at)>=$%d", len(args))
 	}
 	if toVal := strings.TrimSpace(c.Query("to")); toVal != "" {
-		parsedTo, err := parseDate(toVal, true)
+		parsedTo, err := parseDate(toVal, true, viewerLocation(c))
 		if err != nil {
 			respondError(c, http.StatusBadRequest, "invalid_date_range", "Invalid to date; use YYYY-MM-DD or RFC3339")
 			return
@@ -324,6 +362,9 @@ func (s *Server) listSessions(c *gin.Context) {
 		if err == nil {
 			items = append(items, item)
 		}
+	}
+	if s.rowsFailed(c, rows) {
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "page": page, "page_size": pageSize, "total": total, "state_note": "Active means recently observed, not a provider-confirmed running state. Inactivity alone never marks a session completed."})
 }
@@ -399,6 +440,9 @@ func (s *Server) sessionTimeline(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "observed_at": observed, "collection_method": method, "provider": provider, "model": model, "input_tokens": input, "output_tokens": output, "cache_read_tokens": read, "cache_write_tokens": write, "reasoning_tokens": reasoning, "requests": requests, "duration_ms": duration, "time_to_first_token_ms": ttft, "tool_duration_ms": toolDuration, "tool_category": tool, "error_category": errorCategory, "retry_count": retries, "data_quality": quality})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "timing_note": "Parallel intervals are not summed as wall-clock time. Unknown timing remains unavailable."})
 }
 
@@ -415,6 +459,10 @@ func (s *Server) exportUsageCSV(c *gin.Context) {
 		return
 	}
 	defer rows.Close()
+	location, err := time.LoadLocation(userTimezone(identity.User.Timezone))
+	if err != nil {
+		location = time.UTC
+	}
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", `attachment; filename="agentbench-usage.csv"`)
 	writer := csv.NewWriter(c.Writer)
@@ -426,16 +474,14 @@ func (s *Server) exportUsageCSV(c *gin.Context) {
 		if err := rows.Scan(&observed, &values[1], &values[2], &values[3], &values[4], &input, &output, &read, &write, &reasoning, &steps, &cost, &values[12]); err != nil {
 			continue
 		}
-		values[0] = observed.UTC().Format(time.RFC3339)
+		values[0] = observed.In(location).Format(time.RFC3339)
 		for index, number := range []*int64{input, output, read, write, reasoning, steps, cost} {
 			if number != nil {
 				values[index+5] = strconv.FormatInt(*number, 10)
 			}
 		}
 		for index, value := range values {
-			if len(value) > 0 && strings.ContainsRune("=+-@ \t\r", rune(value[0])) {
-				values[index] = "'" + value
-			}
+			values[index] = sanitizeCSVCell(value)
 		}
 		_ = writer.Write(values)
 	}

@@ -51,6 +51,9 @@ func (s *Server) listBenchmarks(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "slug": slug, "title": title, "category": category, "description": description, "fixture_reference": fixture, "initial_commit": commit, "acceptance_criteria": acceptance, "time_budget_minutes": budgetMinutes, "token_budget": tokenBudget, "version": version, "created_at": created, "runs": runs})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "methodology": "Runs are manually initiated in isolated user-authorized fixtures. AgentBench never exposes arbitrary remote shell execution."})
 }
 
@@ -164,6 +167,9 @@ func (s *Server) listBenchmarkRuns(c *gin.Context) {
 			}
 			items = append(items, gin.H{"id": id, "benchmark_id": benchmarkID, "benchmark": title, "benchmark_version": definitionVersion, "session_id": sessionID, "harness": harness, "provider": provider, "model": model, "harness_version": version, "environment": environment, "status": status, "started_at": started, "ended_at": ended, "duration_seconds": duration, "acceptance_total": acceptanceTotal, "acceptance_passed": acceptancePassed, "acceptance_rate": acceptanceRate, "human_interventions": interventions, "notes": notes, "created_at": created, "observed_tokens": tokens, "observed_requests": requests, "harness_cost_micros": cost})
 		}
+	}
+	if s.rowsFailed(c, rows) {
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "comparison_note": "A single run does not establish a universal winner. Compare acceptance, time and observed cost together; check sample sizes and environment differences."})
 }

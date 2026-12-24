@@ -1,12 +1,31 @@
 let displayLocale = 'en'
 let displayTimezone = 'UTC'
 export const setDisplayLocale = (locale: string) => { displayLocale = locale === 'ro' ? 'ro-RO' : 'en' }
-export const setDisplayTimezone = (timezone: string) => { displayTimezone = timezone === 'Europe/Bucharest' ? timezone : 'UTC' }
+export const setDisplayTimezone = (timezone: string) => {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: timezone })
+    displayTimezone = timezone
+  } catch {
+    displayTimezone = 'UTC'
+  }
+}
+// calendarDay returns YYYY-MM-DD in the viewer's timezone, as the API expects.
+export const calendarDay = (daysAgo = 0, now = Date.now()): string => {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: displayTimezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now)
+  const part = (type: string) => Number(parts.find((item) => item.type === type)?.value)
+  return new Date(Date.UTC(part('year'), part('month') - 1, part('day') - daysAgo)).toISOString().slice(0, 10)
+}
+export const timezoneOptions = (current: string): string[] => {
+  const supported = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+  return [...new Set(['UTC', current, ...supported])]
+}
 export const formatNumber = (value: number | null | undefined, maximumFractionDigits = 1): string => value == null ? '—' : new Intl.NumberFormat(displayLocale, { notation: Math.abs(value) >= 100000 ? 'compact' : 'standard', maximumFractionDigits }).format(value)
 export const formatFullNumber = (value: number | null | undefined): string => value == null ? '—' : new Intl.NumberFormat(displayLocale).format(value)
 export const formatMoneyMicros = (value: number | null | undefined, currency = 'USD'): string => value == null ? '—' : new Intl.NumberFormat(displayLocale, { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value / 1_000_000)
 export const formatMoneyMinor = (value: number | null | undefined, currency = 'USD'): string => value == null ? '—' : new Intl.NumberFormat(displayLocale, { style: 'currency', currency }).format(value / 100)
-export const formatDate = (value: string | null | undefined, includeTime = true): string => value == null ? '—' : new Intl.DateTimeFormat(displayLocale, { dateStyle: 'medium', timeZone: displayTimezone, ...(includeTime ? { timeStyle: 'short' } : {}) }).format(new Date(value))
+// Calendar dates such as renewals have no time of day and must not shift by timezone.
+const calendarDate = /^\d{4}-\d{2}-\d{2}$/
+export const formatDate = (value: string | null | undefined, includeTime = true): string => value == null ? '—' : new Intl.DateTimeFormat(displayLocale, { dateStyle: 'medium', timeZone: calendarDate.test(value) ? 'UTC' : displayTimezone, ...(includeTime && !calendarDate.test(value) ? { timeStyle: 'short' } : {}) }).format(new Date(value))
 export const formatDuration = (seconds: number | null | undefined): string => {
   if (seconds == null) return '—'
   if (seconds < 60) return `${Math.round(seconds)}s`

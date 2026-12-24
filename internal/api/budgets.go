@@ -49,6 +49,9 @@ func (s *Server) listBudgets(c *gin.Context) {
 			rules = append(rules, r)
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	rows.Close()
 
 	items := make([]gin.H, 0, len(rules))

@@ -78,6 +78,9 @@ func (s *Server) listSubscriptions(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "provider": provider, "plan_name": plan, "account_alias": alias, "price_minor": price, "currency": currency, "billing_cycle": cycle, "starts_on": starts.Format("2006-01-02"), "renewal_on": dateString(renewal), "active": active, "notes": notes, "created_at": created, "monthly_equivalent_minor": monthly, "annualized_minor": monthly * 12})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "billing_note": "Fixed subscription charges are separate from provider-reported API charges and estimated API-equivalent costs."})
 }
 
@@ -175,6 +178,9 @@ func (s *Server) listPricing(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "provider": provider, "model": model, "effective_from": effective.Format("2006-01-02"), "input_micros_per_million": input, "output_micros_per_million": output, "cache_read_micros_per_million": read, "cache_write_micros_per_million": write, "reasoning_micros_per_million": reasoning, "currency": currency, "source_url": source})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "unit": "micro-USD per one million tokens", "missing_price_behavior": "Unavailable, never zero"})
 }
 
@@ -229,6 +235,9 @@ func (s *Server) listQuotas(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "subscription_id": subscriptionID, "provider": provider, "plan_name": plan, "window_type": window, "percent_used": percent, "percent_remaining": 100 - percent, "reset_at": reset, "observed_at": observed, "notes": notes, "data_quality": quality})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "projection_note": "Manual rounded percentages cannot reveal hidden token allowances. Projections, when shown, are conditional extrapolations rather than official forecasts."})
 }
 
@@ -241,7 +250,7 @@ func (s *Server) subscriptionAnalytics(c *gin.Context) {
 	tz := userTimezone(identity.User.Timezone)
 	cte := combinedUsageSQL(tz)
 	filters, args := analyticsFilters(c, identity.User.ID, rangeValue)
-	apiCost, priced, unpriced, err := s.calculateAPICost(c, cte, filters, args)
+	apiCost, priced, unpriced, err := s.calculateAPICost(c, tz, filters, args)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "cost_failed", "Unable to calculate API-equivalent cost")
 		return
@@ -290,11 +299,15 @@ func (s *Server) subscriptionAnalytics(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "provider": provider, "plan_name": plan, "monthly_minor": monthly, "annualized_minor": monthly * 12, "currency": currency, "cost_per_observed_session_minor": costPerSession, "cost_per_million_observed_tokens_minor": costPerMillion, "coverage": "Observed usage across all providers; provider allocation requires matching provider identifiers and is not implied here"})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "api_equivalent_cost_micros": apiCost, "priced_observations": priced, "unpriced_observations": unpriced, "observed_tokens": tokens, "observed_sessions": sessions, "methodology": gin.H{"api_equivalent": "Effective-dated public or manually entered API prices applied to observed token categories using integer micro-USD", "not_actual_spend": true, "not_savings": true, "shared_plan_note": "Per-model subscription billing is not inferred for shared plans"}})
 }
 
-func (s *Server) calculateAPICost(c *gin.Context, cte, filters string, args []any) (*int64, int, int, error) {
-	query := cte + `SELECT observed_at::date,coalesce(provider,''),coalesce(model,''),sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million FROM combined LEFT JOIN LATERAL (SELECT input_micros_per_million,output_micros_per_million,cache_read_micros_per_million,cache_write_micros_per_million,reasoning_micros_per_million FROM pricing_rates p WHERE p.user_id=$1 AND p.provider=combined.provider AND p.model=combined.model AND p.effective_from<=combined.observed_at::date ORDER BY p.effective_from DESC LIMIT 1) r ON true WHERE 1=1` + filters + ` GROUP BY observed_at::date,provider,model,r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million`
+func (s *Server) calculateAPICost(c *gin.Context, tz, filters string, args []any) (*int64, int, int, error) {
+	day := `(combined.observed_at AT TIME ZONE '` + userTimezone(tz) + `')::date`
+	query := combinedUsageSQL(tz) + `SELECT ` + day + `,coalesce(provider,''),coalesce(model,''),sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_write_tokens),sum(reasoning_tokens),r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million FROM combined LEFT JOIN LATERAL (SELECT input_micros_per_million,output_micros_per_million,cache_read_micros_per_million,cache_write_micros_per_million,reasoning_micros_per_million FROM pricing_rates p WHERE p.user_id=$1 AND p.provider=combined.provider AND p.model=combined.model AND p.effective_from<=` + day + ` ORDER BY p.effective_from DESC LIMIT 1) r ON true WHERE 1=1` + filters + ` GROUP BY 1,provider,model,r.input_micros_per_million,r.output_micros_per_million,r.cache_read_micros_per_million,r.cache_write_micros_per_million,r.reasoning_micros_per_million`
 	rows, err := s.store.Pool.Query(c.Request.Context(), query, args...)
 	if err != nil {
 		return nil, 0, 0, err

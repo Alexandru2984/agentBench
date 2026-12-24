@@ -40,7 +40,10 @@ func (s *Server) queryPeriodMetrics(c *gin.Context, userID, tz string, r dateRan
 			m.CacheHitRatio = &ratio
 		}
 	}
-	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(DISTINCT source||':'||external_id) FROM agent_sessions WHERE user_id=$1 AND (started_at BETWEEN $2 AND $3 OR last_event_at BETWEEN $2 AND $3)`, userID, r.From, r.To).Scan(&m.Sessions)
+	var err error
+	if m.Sessions, err = s.countSessions(c, userID, r); err != nil {
+		return m, err
+	}
 	_ = s.store.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM usage_events WHERE user_id=$1 AND observed_at BETWEEN $2 AND $3 AND error_category IS NOT NULL`, userID, r.From, r.To).Scan(&m.Errors)
 	return m, nil
 }
