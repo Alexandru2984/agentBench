@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin && !windows
 
 package main
 
@@ -11,5 +11,5 @@ type resourceSampler struct{}
 
 func newResourceSampler() *resourceSampler { return &resourceSampler{} }
 func (s *resourceSampler) Sample(context.Context) (resourceSample, error) {
-	return resourceSample{}, errors.New("host resource sampling is currently implemented only on Linux")
+	return resourceSample{}, errors.New("host resource sampling is implemented for Linux, macOS and Windows")
 }
