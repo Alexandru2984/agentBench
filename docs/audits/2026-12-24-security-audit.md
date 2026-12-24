@@ -56,6 +56,7 @@ Severity assumes the default configuration. Regression tests cover every item ex
 | D-05 | Date filters, charts and heatmaps mixed UTC and local days | Usage on the wrong day |
 | D-06 | CSV imports stopped at 100 rows | Silent truncation |
 | D-07 | LCOV and SARIF totals could be negative or overflow | Impossible quality figures |
+| D-08 | The collector replaced its queue file while the file was still open, which Windows refuses | The collector could not start on Windows. Found by the new CI job |
 
 ## Review of the new attack surface
 
@@ -69,6 +70,7 @@ Severity assumes the default configuration. Regression tests cover every item ex
 
 ## Residual risks
 
+- CodeQL reports `go/path-injection` twice for repository registration in `internal/api/projects.go`. This is accepted: the feature takes a path by design, only administrators can use it, it reveals only whether a Git work tree exists there, and `AGENTBENCH_ALLOWED_REPO_ROOTS` confines it. Set that variable in production.
 - A stolen collector credential can add false telemetry for its host until it is rotated. It cannot read anything.
 - `AGENTBENCH_ENCRYPTION_KEY` is in the server environment. Whoever controls the server can read stored secrets.
 - Two-factor authentication is optional and there is no policy that forces it.

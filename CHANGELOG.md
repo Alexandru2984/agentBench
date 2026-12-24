@@ -45,6 +45,7 @@ Deploy the server before the collectors: a 0.3.0 collector sends its UTC offset,
 - Rewrote the OTLP adapter: event names, cumulative counters and session merging follow the documented formats, and checkpoints are stored in the same transaction as their events. Migration 007 merges sessions that were split.
 - Calendar dates, charts and heatmaps use the viewer's timezone. Weekdays in the calendar line up.
 - Session counts respect the active filters.
+- The collector starts on Windows; it used to fail while replacing its queue file.
 - 22 list endpoints now report a database error instead of returning a partial list.
 - CSV imports accept up to 10,000 usage rows instead of 100.
 - Sizes labeled GiB and MiB were decimal and are now labeled GB and MB.

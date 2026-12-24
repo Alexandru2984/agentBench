@@ -39,6 +39,10 @@ func openSpool(path string, maximum int) (*spool, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
+	// Windows cannot replace a file that is still open.
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
 	return s, s.rewriteLocked()
 }
 
