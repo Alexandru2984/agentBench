@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Alexandru2984/agentbench/internal/adapters"
@@ -57,7 +58,9 @@ func (s *Server) startWorkers(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = s.auth.CleanExpired(ctx)
+				if err := s.auth.CleanExpired(ctx); err != nil {
+					s.logger.Error("expired credential cleanup failed", "error", err)
+				}
 				s.runAlerts(ctx)
 			}
 		}
@@ -66,7 +69,14 @@ func (s *Server) startWorkers(ctx context.Context) {
 
 func decodeStrict(c *gin.Context, destination any, maximum int64) error {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maximum)
-	decoder := json.NewDecoder(c.Request.Body)
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(body, []byte(`\u0000`)) {
+		return errors.New("NUL characters are not allowed")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
 	if err := decoder.Decode(destination); err != nil {
@@ -155,6 +165,28 @@ func (s *Server) persistEvents(ctx context.Context, identity auth.Identity, even
 		return ingestResult{err: err}
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	result := s.persistEventsTx(ctx, tx, identity, events)
+	if result.err != nil {
+		return result
+	}
+	result.err = tx.Commit(ctx)
+	return result
+}
+
+// sessionSource folds the metric and log signals of one exporter together.
+// Keeping them apart would list every session twice and stop request-level logs
+// from taking precedence over the metrics that repeat them.
+func sessionSource(source string) string {
+	if base, ok := strings.CutSuffix(source, "-otel-metrics"); ok {
+		return base + "-otel"
+	}
+	if base, ok := strings.CutSuffix(source, "-otel-logs"); ok {
+		return base + "-otel"
+	}
+	return source
+}
+
+func (s *Server) persistEventsTx(ctx context.Context, tx pgx.Tx, identity auth.Identity, events []telemetry.Event) ingestResult {
 	result := ingestResult{}
 	for _, event := range events {
 		var sessionID *string
@@ -172,7 +204,7 @@ func (s *Server) persistEvents(ctx context.Context, identity auth.Identity, even
 		if event.ExternalSessionID != "" {
 			var id string
 			err := tx.QueryRow(ctx, `INSERT INTO agent_sessions(user_id,host_id,project_id,external_id,harness,provider,model,started_at,last_event_at,source,source_version,data_quality) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11)
-				ON CONFLICT(user_id,source,external_id) DO UPDATE SET last_event_at=GREATEST(agent_sessions.last_event_at,EXCLUDED.last_event_at),provider=COALESCE(EXCLUDED.provider,agent_sessions.provider),model=COALESCE(EXCLUDED.model,agent_sessions.model),project_id=COALESCE(EXCLUDED.project_id,agent_sessions.project_id),updated_at=now() RETURNING id`, identity.User.ID, identity.HostID, projectID, event.ExternalSessionID, event.Harness, nullable(event.Provider), nullable(event.Model), event.ObservedAt, event.Source, event.SourceVersion, event.DataQuality).Scan(&id)
+				ON CONFLICT(user_id,source,external_id) DO UPDATE SET started_at=LEAST(agent_sessions.started_at,EXCLUDED.started_at),last_event_at=GREATEST(agent_sessions.last_event_at,EXCLUDED.last_event_at),provider=COALESCE(EXCLUDED.provider,agent_sessions.provider),model=COALESCE(EXCLUDED.model,agent_sessions.model),project_id=COALESCE(EXCLUDED.project_id,agent_sessions.project_id),updated_at=now() RETURNING id`, identity.User.ID, identity.HostID, projectID, event.ExternalSessionID, event.Harness, nullable(event.Provider), nullable(event.Model), event.ObservedAt, sessionSource(event.Source), event.SourceVersion, event.DataQuality).Scan(&id)
 			if err != nil {
 				result.err = err
 				return result
@@ -191,9 +223,6 @@ func (s *Server) persistEvents(ctx context.Context, identity auth.Identity, even
 		} else {
 			result.Duplicates++
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		result.err = err
 	}
 	return result
 }
@@ -231,9 +260,11 @@ func (s *Server) persistOpenCodeStats(ctx context.Context, identity auth.Identit
 	if to.Sub(from) < 0 || to.Sub(from) > 32*time.Hour {
 		return errors.New("only daily OpenCode stats ranges are accepted")
 	}
-	location, err := time.LoadLocation("Europe/Bucharest")
-	if err != nil {
-		return err
+	// The range starts at local midnight on the collecting host, so the calendar
+	// day must be resolved with that host's offset, not the viewer's timezone.
+	location := time.Local
+	if stats.UTCOffsetMinutes != nil && *stats.UTCOffsetMinutes >= -14*60 && *stats.UTCOffsetMinutes <= 14*60 {
+		location = time.FixedZone("collector", *stats.UTCOffsetMinutes*60)
 	}
 	day := from.In(location).Format("2006-01-02")
 	tx, err := s.store.Pool.Begin(ctx)
@@ -406,8 +437,4 @@ func (s *Server) heartbeat(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"accepted": true, "server_time": time.Now().UTC()})
-}
-
-func parseStatsBytes(body []byte) (adapters.OpenCodeStats, error) {
-	return adapters.ParseOpenCodeStats(bytes.NewReader(body))
 }
