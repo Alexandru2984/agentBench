@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -47,6 +48,9 @@ type OpenCodeStats struct {
 		From int64 `json:"from"`
 		To   int64 `json:"to"`
 	} `json:"range"`
+	// UTCOffsetMinutes is added by the AgentBench collector, not by OpenCode.
+	UTCOffsetMinutes *int `json:"utc_offset_minutes,omitempty"`
+
 	Sessions int64       `json:"sessions"`
 	Prompts  int64       `json:"prompts"`
 	Steps    int64       `json:"steps"`
@@ -107,6 +111,7 @@ func (runner ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error
 		binary = "opencode"
 	}
 	command := exec.CommandContext(ctx, binary, args...)
+	command.Env = childEnvironment(os.Environ())
 	command.Stderr = io.Discard // stderr may contain paths or operational details; do not log it.
 	var stdout bytes.Buffer
 	command.Stdout = &boundedWriter{buffer: &stdout, remaining: maxOpenCodeOutput}
@@ -114,6 +119,18 @@ func (runner ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error
 		return nil, fmt.Errorf("official OpenCode command failed: %w", err)
 	}
 	return stdout.Bytes(), nil
+}
+
+// childEnvironment withholds AgentBench secrets (database URL, API keys and
+// collector tokens) from third-party tools started by the service.
+func childEnvironment(environment []string) []string {
+	filtered := make([]string, 0, len(environment))
+	for _, entry := range environment {
+		if !strings.HasPrefix(entry, "AGENTBENCH_") {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
 }
 
 type boundedWriter struct {

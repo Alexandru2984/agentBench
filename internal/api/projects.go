@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -120,6 +119,9 @@ func (s *Server) listProjects(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "external_id": external, "alias": alias, "host_id": hostID, "host_name": hostName, "collection_enabled": enabled, "created_at": created, "sessions": sessions, "last_git_snapshot_at": lastSnapshot, "repository_registered": repositoryRegistered})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "attribution_note": "Repository activity observed during a session is not proof that an agent authored it. Commit messages and source diffs are not collected."})
 }
 
@@ -146,16 +148,20 @@ func collectGitStats(ctx context.Context, repository string, from, to time.Time)
 	if strings.HasPrefix(repository, "-") || !filepath.IsAbs(repository) {
 		return stats, errors.New("invalid repository path")
 	}
-	command := exec.CommandContext(ctx, "git", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", "-C", repository, "log", "--no-ext-diff", "--no-textconv", "--max-count=10000", "--since="+from.UTC().Format(time.RFC3339), "--until="+to.UTC().Format(time.RFC3339), "--format=@COMMIT@%H", "--numstat")
-	command.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=")
-	output, err := command.Output()
-	if err != nil {
+	// Repository-local configuration is untrusted. Every setting that can start a
+	// helper program (pager, diff drivers, signature checks, fsmonitor, transport)
+	// is overridden on the command line, which has the highest precedence.
+	command := exec.CommandContext(ctx, "git", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", "-c", "log.showSignature=false", "-c", "gpg.program=/bin/false", "-c", "gpg.ssh.program=/bin/false", "-c", "gpg.x509.program=/bin/false", "-c", "core.sshCommand=/bin/false", "-C", repository, "log", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--max-count=10000", "--since="+from.UTC().Format(time.RFC3339), "--until="+to.UTC().Format(time.RFC3339), "--format=@COMMIT@%H", "--numstat")
+	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL="}
+	output := &cappedBuffer{limit: 8 << 20}
+	command.Stdout = output
+	if err := command.Run(); err != nil {
+		if output.exceeded {
+			return stats, errors.New("Git output exceeds safety limit")
+		}
 		return stats, errors.New("read-only Git log failed")
 	}
-	if len(output) > 8<<20 {
-		return stats, errors.New("Git output exceeds safety limit")
-	}
-	scanner := bufio.NewScanner(bytes.NewReader(output))
+	scanner := bufio.NewScanner(&output.Buffer)
 	scanner.Buffer(make([]byte, 4096), 128<<10)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -178,6 +184,20 @@ func collectGitStats(ctx context.Context, repository string, from, to time.Time)
 	return stats, scanner.Err()
 }
 
+type cappedBuffer struct {
+	bytes.Buffer
+	limit    int
+	exceeded bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > b.limit {
+		b.exceeded = true
+		return 0, errors.New("output limit exceeded")
+	}
+	return b.Buffer.Write(p)
+}
+
 func (s *Server) gitSnapshot(c *gin.Context) {
 	if !isValidUUID(c.Param("id")) {
 		respondError(c, http.StatusNotFound, "not_found", "Registered repository not found")
@@ -197,9 +217,16 @@ func (s *Server) gitSnapshot(c *gin.Context) {
 		respondError(c, http.StatusNotFound, "not_found", "Registered repository not found")
 		return
 	}
+	// Re-resolve on every run: the allowlist or a symlink may have changed since
+	// the repository was registered.
+	resolved, err := registeredRepository(repository, s.cfg.AllowedRepoRoots)
+	if err != nil {
+		respondError(c, http.StatusConflict, "invalid_repository", "The registered repository is no longer an allowed Git work tree")
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
-	stats, err := collectGitStats(ctx, repository, input.From, input.To)
+	stats, err := collectGitStats(ctx, resolved, input.From, input.To)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, "git_failed", "Unable to read repository statistics within the safety limits")
 		return
@@ -231,9 +258,8 @@ func (s *Server) listGitSnapshots(c *gin.Context) {
 			items = append(items, gin.H{"id": id, "project_id": projectID, "project": alias, "observed_at": observed, "from": from, "to": to, "commits": commits, "files_changed": files, "lines_added": added, "lines_removed": removed, "attribution": attribution})
 		}
 	}
+	if s.rowsFailed(c, rows) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "quality_note": "Lines, files and commits describe activity, not productivity or correctness."})
-}
-
-func gitCommandForDocumentation() string {
-	return fmt.Sprintf("git log --numstat (read-only, bounded)")
 }

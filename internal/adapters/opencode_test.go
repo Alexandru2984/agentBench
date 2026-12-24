@@ -47,3 +47,10 @@ func TestCollectOpenCodeStats(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestChildEnvironmentWithholdsSecrets(t *testing.T) {
+	filtered := childEnvironment([]string{"PATH=/usr/bin", "AGENTBENCH_DATABASE_URL=postgres://secret", "HOME=/home/x"})
+	if len(filtered) != 2 {
+		t.Fatalf("unexpected environment %v", filtered)
+	}
+}
