@@ -329,9 +329,11 @@ See the requirement-by-requirement evidence in [feature coverage](docs/feature-c
 
 Done since 0.2.0: macOS and Windows host sampling, collector enrollment for existing hosts, repeated-run statistics, and TOTP with recovery codes.
 
-## Third-party components and license
+## License
 
-Major dependencies include Gin/pgx (MIT), Go `x/crypto` (BSD-3-Clause), React/Vite/Tailwind/TanStack (MIT), Apache ECharts (Apache-2.0), TypeScript (Apache-2.0) and Lucide (ISC). See [third-party components](docs/third-party-components.md). No license has been selected for AgentBench itself, so no reuse rights are granted yet.
+AgentBench is available under the [MIT License](LICENSE).
+
+Major dependencies include Gin/pgx (MIT), Go `x/crypto` (BSD-3-Clause), React/Vite/Tailwind/TanStack (MIT), Apache ECharts (Apache-2.0), TypeScript (Apache-2.0) and Lucide (ISC). See [third-party components](docs/third-party-components.md).
 
 ## Contributing and changelog
 

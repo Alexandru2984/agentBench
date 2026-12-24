@@ -21,4 +21,4 @@ Use synthetic fixtures only. Never commit `.env`, real telemetry, raw sessions, 
 
 Use short English commit subjects and scoped commits. Do not add AI/agent attribution, co-author trailers or generated signatures. Do not change global Git settings, rewrite history or force push. Keep repository documentation in English; application localization may include English and Romanian.
 
-No application license has been selected. Contributions do not grant permission to relicense third-party code. Preserve legitimate dependency notices.
+AgentBench uses the [MIT License](LICENSE), and contributions are accepted under it. They do not grant permission to relicense third-party code. Preserve legitimate dependency notices.
