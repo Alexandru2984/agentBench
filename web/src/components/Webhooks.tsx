@@ -8,7 +8,7 @@ import { Badge, Button, Card, Dialog, Field, Notice } from './ui'
 
 type Severity = 'info' | 'warning' | 'critical'
 type Kind = 'discord' | 'slack' | 'generic'
-interface WebhookItem { id: string; name: string; kind: Kind; url_hint: string; min_severity: Severity; enabled: boolean; consecutive_failures: number; last_error: string; last_success_at: string | null }
+export interface WebhookItem { id: string; name: string; kind: Kind; url_hint: string; min_severity: Severity; enabled: boolean; consecutive_failures: number; last_error: string; last_success_at: string | null }
 
 const severities: Record<Severity, string> = { info: 'All alerts', warning: 'Warnings and critical', critical: 'Critical only' }
 const placeholders: Record<Kind, string> = { discord: 'https://discord.com/api/webhooks/…', slack: 'https://hooks.slack.com/services/…', generic: 'https://example.com/hooks/agentbench' }

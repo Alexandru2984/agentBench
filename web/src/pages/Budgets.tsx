@@ -115,7 +115,6 @@ export function BudgetsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="AUTOMATED GUARDRAILS"
         title="Budgets & alerts"
         description="Track daily or monthly token, cost and error thresholds across harnesses and models. Alerts trigger at 80% (warning) and 100% (critical)."
         actions={<Button onClick={openCreate}><Plus size={15} />New guardrail</Button>}

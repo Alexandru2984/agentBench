@@ -6,7 +6,7 @@ import { useCopy } from '../lib/hooks'
 import { formatDate } from '../lib/format'
 import { Badge, Button, Card, Dialog, Field, Notice } from './ui'
 
-interface Status { available: boolean; enabled: boolean; enabled_at: string | null; recovery_codes_remaining: number }
+export interface Status { available: boolean; enabled: boolean; enabled_at: string | null; recovery_codes_remaining: number }
 interface Setup { secret: string; otpauth_uri: string; qr: { size: number; path: string } }
 type Step = 'password' | 'scan' | 'codes' | 'disable' | 'regenerate'
 

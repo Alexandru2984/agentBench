@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inspectPrivacyBoundary } from './Auth'
+import { inspectPrivacyBoundary } from './Landing'
 
 describe('privacy boundary inspector', () => {
   it('retains allowlisted operational keys and drops sensitive keys', () => {

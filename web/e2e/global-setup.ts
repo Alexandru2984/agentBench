@@ -2,9 +2,9 @@ import { request, type FullConfig } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { gitFixture as repository, port } from './env'
 
 export default async function globalSetup(_config: FullConfig) {
-  const repository = path.resolve('test-results/git-fixture')
   fs.rmSync(repository, { recursive: true, force: true })
   fs.mkdirSync(repository, { recursive: true })
   execFileSync('git', ['init', '-q', repository])
@@ -12,7 +12,7 @@ export default async function globalSetup(_config: FullConfig) {
   execFileSync('git', ['-C', repository, 'add', 'fixture.txt'])
   execFileSync('git', ['-C', repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-q', '-m', 'Add synthetic fixture'])
 
-  const base = 'http://127.0.0.1:18122'
+  const base = `http://127.0.0.1:${port}`
   // Wait for the server managed by Playwright, then bootstrap through the public API.
   const api = await request.newContext({ baseURL: base })
   let response = await api.post('/api/v1/auth/bootstrap', { data: { email: 'owner@example.test', password: 'synthetic-e2e-password' } })

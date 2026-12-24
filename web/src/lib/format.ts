@@ -26,6 +26,14 @@ export const formatMoneyMinor = (value: number | null | undefined, currency = 'U
 // Calendar dates such as renewals have no time of day and must not shift by timezone.
 const calendarDate = /^\d{4}-\d{2}-\d{2}$/
 export const formatDate = (value: string | null | undefined, includeTime = true): string => value == null ? '—' : new Intl.DateTimeFormat(displayLocale, { dateStyle: 'medium', timeZone: calendarDate.test(value) ? 'UTC' : displayTimezone, ...(includeTime && !calendarDate.test(value) ? { timeStyle: 'short' } : {}) }).format(new Date(value))
+export const formatDay = (value: string): string => new Intl.DateTimeFormat(displayLocale, { month: 'short', day: 'numeric', timeZone: calendarDate.test(value) ? 'UTC' : displayTimezone }).format(new Date(value))
+export const formatTime = (value: string): string => new Intl.DateTimeFormat(displayLocale, { hour: 'numeric', minute: '2-digit', timeZone: displayTimezone }).format(new Date(value))
+// Time buckets are wall-clock values in the account's timezone that the API marks
+// as UTC, so they are printed as they are, without a second conversion.
+export const formatBucket = (value: string, bucket = 'day'): string => {
+  const style: Intl.DateTimeFormatOptions = bucket === 'month' ? { year: 'numeric', month: 'short' } : bucket === 'hour' ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' }
+  return new Intl.DateTimeFormat(displayLocale, { ...style, timeZone: 'UTC' }).format(new Date(value))
+}
 // weekdayName takes 0 for Sunday, as PostgreSQL and JavaScript do. 2023-01-01 was a Sunday.
 export const weekdayName = (weekday: number, style: 'short' | 'long' = 'short'): string => new Intl.DateTimeFormat(displayLocale, { weekday: style, timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + weekday))
 export const formatHour = (hour: number): string => new Intl.DateTimeFormat(displayLocale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1, hour))

@@ -6,7 +6,7 @@ test('authenticated observability and management workflows', async ({ page }) =>
   await page.getByLabel('Email address').fill('owner@example.test')
   await page.getByLabel('Password', { exact: true }).fill('synthetic-e2e-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { name: 'AI engineering, in focus.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
   await expect(page.getByText('1,550', { exact: true }).first()).toBeVisible()
 
   await page.getByRole('link', { name: 'Sessions', exact: true }).click()
@@ -80,9 +80,8 @@ test('authenticated observability and management workflows', async ({ page }) =>
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('link', { name: 'Overview', exact: true }).evaluate((element) => element.click())
-  await expect(page.getByRole('heading', { name: 'AI engineering, in focus.' })).toBeVisible()
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-  expect(overflow).toBeLessThanOrEqual(1)
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.getByRole('link', { name: 'Settings', exact: true }).click()

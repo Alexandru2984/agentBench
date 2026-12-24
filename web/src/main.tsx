@@ -1,26 +1,19 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { api, setCSRFToken } from './lib/api'
+import { api, isDemo, setCSRFToken, setTransport } from './lib/api'
 import { I18nProvider } from './lib/i18n'
+import { applyTheme, storedTheme, watchSystemTheme } from './lib/theme'
 import type { User } from './lib/types'
-import { AppProviders, Layout } from './components/Layout'
 import { LoadingState } from './components/ui'
-import { LandingPage, LoginPage } from './pages/Auth'
+import { LoginPage } from './pages/Auth'
+import { LandingPage } from './pages/Landing'
 import { ResetPasswordPage } from './pages/Recovery'
-import { OverviewPage } from './pages/Dashboard'
-import { SessionDetailPage, SessionsPage } from './pages/Sessions'
-import { ModelAnalyticsPage, TokenAnalyticsPage } from './pages/Analytics'
-import { PricingPage, QuotasPage, SubscriptionsPage } from './pages/Billing'
-import { ProjectsPage, QualityPage, ResourcesPage } from './pages/Projects'
-import { BenchmarksPage } from './pages/Benchmarks'
-import { BudgetsPage } from './pages/Budgets'
-import { CollectorsPage, ImportsPage, IntegrationsPage, LivePage } from './pages/Operations'
-import { AdminPage, SettingsPage } from './pages/Settings'
 import { SharePage } from './pages/Share'
-import { YearPage } from './pages/Year'
 import './styles.css'
+
+const Workspace = lazy(() => import('./workspace'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -33,8 +26,12 @@ const queryClient = new QueryClient({
   },
 })
 
+const root = document.getElementById('root')!
+// The server sends the landing page as HTML to visitors without a session.
+const prerendered = root.childElementCount > 0
+
 const routeTitles: Record<string, string> = {
-  '/welcome': 'AgentBench — AI agent observability',
+  '/welcome': 'AgentBench: track what your AI coding agents use',
   '/login': 'Sign in · AgentBench',
   '/reset-password': 'Account recovery · AgentBench',
   '/': 'Overview · AgentBench',
@@ -58,22 +55,23 @@ const routeTitles: Record<string, string> = {
   '/admin': 'Administration · AgentBench',
 }
 
-function useRouteMeta() {
+function useRouteMeta(signedIn: boolean) {
   const { pathname } = useLocation()
   useEffect(() => {
-    const title = routeTitles[pathname] ?? (pathname.startsWith('/sessions/') ? 'Session detail · AgentBench' : 'AgentBench — AI agent observability')
+    const title = pathname === '/' && !signedIn ? routeTitles['/welcome']! : routeTitles[pathname] ?? (pathname.startsWith('/sessions/') ? 'Session detail · AgentBench' : 'AgentBench: track what your AI coding agents use')
     document.title = title
     const robots = document.querySelector('meta[name="robots"]')
     if (robots) {
-      robots.setAttribute('content', pathname === '/welcome' ? 'index, follow' : 'noindex, nofollow')
+      robots.setAttribute('content', !isDemo && (pathname === '/welcome' || (pathname === '/' && !signedIn)) ? 'index, follow' : 'noindex, nofollow')
     }
-  }, [pathname])
+  }, [pathname, signedIn])
 }
 
 function Application() {
-  useRouteMeta()
+  const { pathname, search } = useLocation()
   const [user, setUser] = useState<User | null>(null)
   const [initializing, setInitializing] = useState(true)
+  useRouteMeta(user !== null)
   useEffect(() => {
     const unauthorized = () => { setCSRFToken(''); setUser(null) }
     window.addEventListener('agentbench:unauthorized', unauthorized)
@@ -91,47 +89,36 @@ function Application() {
     })()
     return () => window.removeEventListener('agentbench:unauthorized', unauthorized)
   }, [])
+  const loading = <div className="app-loading"><LoadingState /></div>
+  const home = pathname === '/'
   return (
     <Routes>
-      <Route path="/welcome" element={<LandingPage />} />
-      <Route path="/login" element={<LoginPage user={user} setUser={setUser} />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/s/:token" element={<SharePage />} />
-      {user && (
-        <Route element={<AppProviders user={user} setUser={setUser}><Layout /></AppProviders>}>
-          <Route path="/" element={<OverviewPage />} />
-          <Route path="/live" element={<LivePage />} />
-          <Route path="/sessions" element={<SessionsPage />} />
-          <Route path="/sessions/:id" element={<SessionDetailPage />} />
-          <Route path="/analytics/tokens" element={<TokenAnalyticsPage />} />
-          <Route path="/analytics/models" element={<ModelAnalyticsPage />} />
-          <Route path="/year" element={<YearPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/resources" element={<ResourcesPage />} />
-          <Route path="/quality" element={<QualityPage />} />
-          <Route path="/benchmarks" element={<BenchmarksPage />} />
-          <Route path="/subscriptions" element={<SubscriptionsPage />} />
-          <Route path="/budgets" element={<BudgetsPage />} />
-          <Route path="/quotas" element={<QuotasPage />} />
-          <Route path="/pricing" element={<PricingPage />} />
-          <Route path="/collectors" element={<CollectorsPage />} />
-          <Route path="/integrations" element={<IntegrationsPage />} />
-          <Route path="/imports" element={<ImportsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/admin" element={['owner', 'admin'].includes(user.role) ? <AdminPage /> : <Navigate to="/" replace />} />
-        </Route>
-      )}
-      <Route path="*" element={initializing ? <div className="app-loading"><LoadingState /></div> : <Navigate to={user ? '/' : '/welcome'} replace />} />
+      {!isDemo && <Route path="/welcome" element={<LandingPage />} />}
+      {!isDemo && <Route path="/login" element={<LoginPage user={user} setUser={setUser} />} />}
+      {!isDemo && <Route path="/reset-password" element={<ResetPasswordPage />} />}
+      {!isDemo && <Route path="/s/:token" element={<SharePage />} />}
+      <Route path="*" element={
+        user ? <Suspense fallback={loading}><Workspace user={user} setUser={setUser} /></Suspense>
+          : initializing && !(home && prerendered) ? loading
+            : home ? <LandingPage /> : <Navigate to="/login" replace state={{ from: `${pathname}${search}` }} />
+      } />
     </Routes>
   )
 }
 
-createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={queryClient}>
-    <I18nProvider>
-      <BrowserRouter>
-        <Application />
-      </BrowserRouter>
-    </I18nProvider>
-  </QueryClientProvider>,
-)
+async function start() {
+  applyTheme(storedTheme())
+  watchSystemTheme()
+  if (isDemo) setTransport((await import('./demo/server')).createDemoServer())
+  createRoot(root).render(
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider>
+        <BrowserRouter basename={isDemo ? '/demo' : undefined}>
+          <Application />
+        </BrowserRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  )
+}
+
+void start()

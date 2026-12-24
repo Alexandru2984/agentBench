@@ -53,9 +53,8 @@ export function SessionsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="METADATA EXPLORER"
         title="Sessions"
-        description="Inspect models, projects, timing, annotations and usage without exposing a single prompt or response."
+        description="Every recorded session with its timing, tokens and notes. Prompts and responses are never stored."
         actions={
           selected.length === 2 ? (
             <Button onClick={() => setCompareOpen(true)}>
@@ -84,8 +83,8 @@ export function SessionsPage() {
             <option value="tokens">Processed tokens</option>
             <option value="model">Model</option>
           </select>
-          <Button type="button" variant={starredOnly ? 'primary' : 'secondary'} size="sm" onClick={() => { setStarredOnly(!starredOnly); setPage(1) }}>
-            <Star size={13} />{starredOnly ? 'Starred' : 'All'}
+          <Button type="button" variant={starredOnly ? 'primary' : 'secondary'} aria-pressed={starredOnly} onClick={() => { setStarredOnly(!starredOnly); setPage(1) }}>
+            <Star size={15} />Starred
           </Button>
           {tagFilter && (
             <Button type="button" variant="ghost" size="sm" onClick={() => { setTagFilter(''); setPage(1) }}>
@@ -181,7 +180,7 @@ export function SessionsPage() {
   )
 }
 
-interface TimelineEvent {
+export interface TimelineEvent {
   id: number
   observed_at: string
   collection_method: string
@@ -262,9 +261,8 @@ export function SessionDetailPage() {
     <>
       <Link to="/sessions" className="back-link"><ArrowLeft size={14} />All sessions</Link>
       <PageHeader
-        eyebrow={`${session.harness.toUpperCase()} · ${session.source}`}
         title={safeText(session.model)}
-        description={`${safeText(session.provider)} · ${safeText(session.project)} · ${session.external_id}`}
+        description={`${safeText(session.provider)}, ${safeText(session.project)}, ${session.external_id}`}
         actions={
           <Badge tone={isRecentlyObserved(session.last_event_at) ? 'good' : 'neutral'}>
             {isRecentlyObserved(session.last_event_at) ? 'Recently observed' : session.status}
@@ -315,6 +313,8 @@ export function SessionDetailPage() {
 
         <Card title="Session facts">
           <dl className="detail-list">
+            <div><dt>Harness</dt><dd>{session.harness}</dd></div>
+            <div><dt>Source</dt><dd>{session.source}</dd></div>
             <div><dt>Started</dt><dd>{formatDate(session.started_at)}</dd></div>
             <div><dt>Last observed</dt><dd>{formatDate(session.last_event_at)}</dd></div>
             <div><dt>Ended</dt><dd>{formatDate(session.ended_at)}</dd></div>

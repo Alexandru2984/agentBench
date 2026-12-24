@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Calculator, CloudDownload, FileJson, Info } from 'lucide-react'
+import { Calculator, Info } from 'lucide-react'
 import { api } from '../lib/api'
-import { formatDate, formatMoneyMicros, formatNumber, percent } from '../lib/format'
+import { formatBucket, formatMoneyMicros, formatNumber, percent } from '../lib/format'
 import { useFilterQuery } from '../components/Layout'
 import { AnalyticsChart } from '../components/Chart'
+import { ExportLinks } from '../components/ExportLinks'
 import { Badge, Button, Card, DataTable, EmptyState, ErrorState, Field, LoadingState, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { DimensionItem, InsightsResponse, TokenPoint } from '../lib/types'
 
@@ -36,27 +37,15 @@ export function TokenAnalyticsPage() {
       : undefined
 
   const labels =
-    data?.series.map((point) =>
-      bucket === 'hour'
-        ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(point.bucket))
-        : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(point.bucket)),
-    ) ?? []
+    data?.series.map((point) => formatBucket(point.bucket, bucket)) ?? []
 
   return (
     <>
       <PageHeader
-        eyebrow="USAGE ANALYTICS"
         title="Token analytics"
         description="Normalized token categories, cache efficiency and observed trends. Reasoning is not blindly added to output."
         actions={
-          <>
-            <a className="button button-secondary button-md" href={`/api/v1/export/usage.csv?${filterQuery}`}>
-              <CloudDownload size={15} />Export CSV
-            </a>
-            <a className="button button-secondary button-md" href={`/api/v1/export/report.json?${filterQuery}`}>
-              <FileJson size={15} />Export JSON
-            </a>
-          </>
+          <ExportLinks />
         }
       />
       <div className="metric-grid five">
@@ -110,7 +99,6 @@ export function TokenAnalyticsPage() {
                 {
                   name: 'Cache hit %',
                   data: data.series.map((p) => (p.cache_hit_ratio == null ? null : Number((p.cache_hit_ratio * 100).toFixed(1)))),
-                  color: '#44d7b6',
                 },
               ]}
               valueFormatter={(value) => `${value.toFixed(1)}%`}
@@ -144,11 +132,11 @@ export function TokenAnalyticsPage() {
       )}
 
       <div className="dashboard-grid">
-        <Card title="Cache efficiency">
-          <DataTable caption="Cache efficiency by time bucket" headers={['Bucket', 'Cache read', 'Total processed', 'Cache hit ratio', 'Observations']}>
-            {data?.series.map((point) => (
+        <Card className="span-2" title="Cache efficiency">
+          <DataTable caption="Cache efficiency by time bucket" headers={['Period', 'Cache read', 'Total processed', 'Cache hit ratio', 'Observations']}>
+            {[...(data?.series ?? [])].reverse().map((point) => (
               <tr key={point.bucket}>
-                <td data-label="Bucket">{formatDate(point.bucket)}</td>
+                <td data-label="Period">{formatBucket(point.bucket, bucket)}</td>
                 <td data-label="Cache read">{formatNumber(point.cache_read)}</td>
                 <td data-label="Total processed">{formatNumber(point.total_processed)}</td>
                 <td data-label="Cache hit ratio">{percent(point.cache_hit_ratio)}</td>
@@ -224,18 +212,15 @@ export function ModelAnalyticsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="COMPARISONS"
         title="Models, providers & harnesses"
         description="Compare observed consumption and activity. These are operational distributions, not subjective quality rankings."
       />
-      <Card>
-        <Tabs
-          label="Comparison dimension"
-          value={dimension}
-          onChange={(next) => { setDimension(next); setSimTarget('__all__') }}
-          items={['model', 'provider', 'harness', 'project', 'host'].map((value) => ({ value, label: value[0]?.toUpperCase() + value.slice(1) }))}
-        />
-      </Card>
+      <Tabs
+        label="Comparison dimension"
+        value={dimension}
+        onChange={(next) => { setDimension(next); setSimTarget('__all__') }}
+        items={['model', 'provider', 'harness', 'project', 'host'].map((value) => ({ value, label: value[0]?.toUpperCase() + value.slice(1) }))}
+      />
       {isLoading ? (
         <LoadingState />
       ) : error ? (
@@ -261,7 +246,7 @@ export function ModelAnalyticsPage() {
               <AnalyticsChart
                 title="Request or step activity"
                 labels={labels}
-                series={[{ name: 'Steps / requests', data: items.slice(0, 12).map((item) => item.steps), type: 'bar', color: '#73a6ff' }]}
+                series={[{ name: 'Steps / requests', data: items.slice(0, 12).map((item) => item.steps), type: 'bar' }]}
                 valueFormatter={(value) => formatNumber(value)}
               />
             </Card>

@@ -95,11 +95,11 @@ func (s *Server) analyticsInsights(c *gin.Context) {
 	prevRange := dateRange{From: rangeValue.From.Add(-span - time.Nanosecond), To: rangeValue.From.Add(-time.Nanosecond)}
 	previous, _ := s.queryPeriodMetrics(c, identity.User.ID, tz, prevRange)
 
-	// 2. Daily activity heatmap (at least 90 days ending at rangeValue.To for calendar view)
+	// 2. Daily activity heatmap (at least 26 weeks ending at rangeValue.To for calendar view)
 	heatmapFrom := rangeValue.From
-	ninetyDays := rangeValue.To.AddDate(0, 0, -90)
-	if ninetyDays.Before(heatmapFrom) {
-		heatmapFrom = ninetyDays
+	calendarStart := rangeValue.To.AddDate(0, 0, -181)
+	if calendarStart.Before(heatmapFrom) {
+		heatmapFrom = calendarStart
 	}
 	heatFilters, heatArgs := analyticsFilters(c, identity.User.ID, dateRange{From: heatmapFrom, To: rangeValue.To})
 	heatRows, err := s.store.Pool.Query(c.Request.Context(), cte+`SELECT to_char((combined.observed_at AT TIME ZONE '`+tz+`')::date,'YYYY-MM-DD') AS day,sum(coalesce(combined.input_tokens,0)+coalesce(combined.output_tokens,0)+coalesce(combined.cache_read_tokens,0)+coalesce(combined.cache_write_tokens,0)),sum(combined.harness_cost_micros),count(*) FROM combined WHERE 1=1`+heatFilters+` GROUP BY day ORDER BY day LIMIT 370`, heatArgs...)

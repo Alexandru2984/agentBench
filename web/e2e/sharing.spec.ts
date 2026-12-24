@@ -8,7 +8,7 @@ test('public links, badges, the year in review and system status', async ({ page
   await page.getByLabel('Email address').fill('owner@example.test')
   await page.getByLabel('Password', { exact: true }).fill('synthetic-e2e-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { name: 'AI engineering, in focus.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
 
   await page.getByRole('link', { name: 'Year in review', exact: true }).click()
   await expect(page.getByText(/your agents processed/)).toBeVisible()

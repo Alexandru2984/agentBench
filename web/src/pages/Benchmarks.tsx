@@ -93,7 +93,6 @@ export function BenchmarksPage() {
   return (
     <>
       <PageHeader
-        eyebrow="REPRODUCIBLE EVALUATION"
         title="Benchmark suite"
         description="Explicit, bounded tasks with manually initiated agent runs, isolated fixtures and structured outcomes."
         actions={
@@ -162,13 +161,12 @@ export function BenchmarksPage() {
         <>
           {completed.length > 0 && (
             <div className="dashboard-grid">
-              <Card className="span-2" title="Acceptance vs. observed tokens">
+              <Card className="span-2" title="Acceptance">
                 <AnalyticsChart
-                  title="Acceptance pass rate and token usage"
+                  title="Acceptance checks passed, percent"
                   labels={completed.slice(0, 20).map((run) => `${run.model} · ${run.benchmark}`)}
                   series={[
-                    { name: 'Acceptance %', data: completed.slice(0, 20).map((run) => (run.acceptance_rate == null ? null : run.acceptance_rate * 100)), type: 'bar', color: '#44d7b6' },
-                    { name: 'Observed tokens (thousands)', data: completed.slice(0, 20).map((run) => (run.observed_tokens == null ? null : run.observed_tokens / 1000)), type: 'bar', color: '#73a6ff' },
+                    { name: 'Acceptance %', data: completed.slice(0, 20).map((run) => (run.acceptance_rate == null ? null : run.acceptance_rate * 100)), type: 'bar' },
                   ]}
                   valueFormatter={(value) => formatNumber(value)}
                 />
@@ -177,7 +175,7 @@ export function BenchmarksPage() {
                 <AnalyticsChart
                   title="Run duration minutes"
                   labels={completed.slice(0, 20).map((run) => run.model)}
-                  series={[{ name: 'Minutes', data: completed.slice(0, 20).map((run) => (run.duration_seconds == null ? null : run.duration_seconds / 60)), type: 'bar', color: '#ffb86b' }]}
+                  series={[{ name: 'Minutes', data: completed.slice(0, 20).map((run) => (run.duration_seconds == null ? null : run.duration_seconds / 60)), type: 'bar' }]}
                   valueFormatter={(value) => `${value.toFixed(1)}m`}
                 />
               </Card>

@@ -1,17 +1,18 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { createContext, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Activity, ArrowDownToLine, Bell, Bookmark, Cable, CalendarHeart, ChartNoAxesCombined, CheckCheck, ChevronLeft,
-  CloudDownload, Code2, CreditCard, Database, Download, FlaskConical, Gauge, HardDrive, Menu,
-  Moon, PanelsTopLeft, Search, Settings, ShieldAlert, ShieldCheck, Sun, SunMoon, Trash2, X,
+  CloudDownload, Code2, CreditCard, Database, Download, FlaskConical, Gauge, HardDrive, Info, LogOut, Menu,
+  PanelsTopLeft, Search, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, SunMoon, Tags, Trash2, X,
   type LucideIcon,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, deleteRequest, jsonBody } from '../lib/api'
+import { api, deleteRequest, exportURL, isDemo, jsonBody } from '../lib/api'
 import { calendarDay, formatDate } from '../lib/format'
-import { useI18n, setDisplayTimezone, type MessageKey } from '../lib/i18n'
-import type { Project, SavedView, User } from '../lib/types'
-import { Badge, Button, Dialog } from './ui'
+import { useI18n, setDisplayTimezone, type Locale, type MessageKey } from '../lib/i18n'
+import { applyTheme, storedTheme, type Theme } from '../lib/theme'
+import type { Project, SavedView, SessionItem, User } from '../lib/types'
+import { Badge, BrandMark, Button, Dialog } from './ui'
 
 export interface Filters {
   from: string
@@ -50,12 +51,9 @@ export const useApp = () => {
 export const useFilterQuery = () => useApp().query
 export const useIsAdmin = () => ['owner', 'admin'].includes(useApp().user.role)
 
-type Theme = 'dark' | 'light' | 'system'
-function applyTheme(theme: Theme) {
-  const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-  document.documentElement.classList.toggle('dark', dark)
-  document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-}
+// Pages whose numbers follow the global date range and filters.
+const filteredRoutes = new Set(['/', '/sessions', '/resources', '/analytics/tokens', '/analytics/models', '/projects', '/subscriptions', '/imports'])
+const closePopover = (event: MouseEvent<HTMLElement>) => event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()
 
 const navGroups: { label: string; items: { path: string; key: MessageKey; icon: LucideIcon }[] }[] = [
   {
@@ -83,8 +81,8 @@ const navGroups: { label: string; items: { path: string; key: MessageKey; icon: 
     items: [
       { path: '/subscriptions', key: 'subscriptions', icon: CreditCard },
       { path: '/budgets', key: 'budgets', icon: ShieldAlert },
-      { path: '/quotas', key: 'quotas', icon: Activity },
-      { path: '/pricing', key: 'pricing', icon: CreditCard },
+      { path: '/quotas', key: 'quotas', icon: Gauge },
+      { path: '/pricing', key: 'pricing', icon: Tags },
     ],
   },
   {
@@ -131,13 +129,12 @@ export function Layout() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('agentbench.sidebar') === 'collapsed')
   const [mobile, setMobile] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
-  const [notifOpen, setNotifOpen] = useState(false)
   const [commands, setCommands] = useState(false)
   const [commandQuery, setCommandQuery] = useState('')
   const [selectedCmd, setSelectedCmd] = useState(0)
   const [saveViewName, setSaveViewName] = useState('')
   const [sseState, setSseState] = useState<'live' | 'reconnecting' | 'polling'>('live')
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('agentbench.theme') as Theme) || 'dark')
+  const [theme, setTheme] = useState<Theme>(storedTheme)
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
@@ -180,15 +177,7 @@ export function Layout() {
   }, [theme])
 
   useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const listener = () => theme === 'system' && applyTheme(theme)
-    media.addEventListener('change', listener)
-    return () => media.removeEventListener('change', listener)
-  }, [theme])
-
-  useEffect(() => {
     setMobile(false)
-    setNotifOpen(false)
     window.scrollTo(0, 0)
   }, [location.pathname])
 
@@ -204,14 +193,14 @@ export function Layout() {
         setFilterOpen(false)
         setCommands(false)
         setMobile(false)
-        setNotifOpen(false)
-      }
+          }
     }
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
   }, [])
 
   useEffect(() => {
+    if (isDemo) return
     if (typeof EventSource === 'undefined') {
       setSseState('polling')
       return
@@ -235,6 +224,7 @@ export function Layout() {
   }, [queryClient])
 
   const logout = async () => {
+    if (isDemo) return window.location.assign('/welcome')
     try {
       await api('/auth/logout', { method: 'POST' })
     } finally {
@@ -256,6 +246,12 @@ export function Layout() {
   }
 
   const allNav = navGroups.flatMap((group) => group.items)
+  const sessionSearch = useDeferredValue(commandQuery.trim())
+  const { data: foundSessions } = useQuery({
+    queryKey: ['command-sessions', sessionSearch],
+    queryFn: () => api<{ items: SessionItem[] }>(`/sessions?page_size=5&sort=last_event_at&q=${encodeURIComponent(sessionSearch)}`),
+    enabled: commands && sessionSearch.length > 1,
+  })
   const commandItems = useMemo(() => {
     const q = commandQuery.trim().toLowerCase()
     const navEntries = allNav.map((item) => ({
@@ -272,27 +268,32 @@ export function Layout() {
       icon: Bookmark,
       run: () => applySavedView(view),
     }))
+    const sessionEntries = (sessionSearch.length > 1 ? foundSessions?.items ?? [] : []).map((session) => ({
+      id: `session:${session.id}`,
+      label: `${session.model || session.external_id}, ${formatDate(session.last_event_at)}`,
+      group: 'Session',
+      icon: PanelsTopLeft,
+      run: () => navigate(`/sessions/${session.id}`),
+    }))
     const quickActions = [
       { id: 'act:theme', label: `Switch theme (current: ${theme})`, group: 'Action', icon: SunMoon, run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
       { id: 'act:lang', label: `Switch language (${locale === 'en' ? 'Română' : 'English'})`, group: 'Action', icon: Code2, run: () => setLocale(locale === 'en' ? 'ro' : 'en') },
       { id: 'act:filters', label: filterOpen ? 'Close filter bar' : 'Open filter bar', group: 'Action', icon: ChartNoAxesCombined, run: () => setFilterOpen(!filterOpen) },
-      { id: 'act:csv', label: 'Export filtered usage CSV', group: 'Export', icon: Download, run: () => { window.location.assign(`/api/v1/export/usage.csv?${query}`) } },
-      { id: 'act:json', label: 'Export filtered JSON report', group: 'Export', icon: Download, run: () => { window.location.assign(`/api/v1/export/report.json?${query}`) } },
+      ...(isDemo ? [] : [
+        { id: 'act:csv', label: 'Export filtered usage CSV', group: 'Export', icon: Download, run: () => { window.location.assign(exportURL('usage.csv', query)) } },
+        { id: 'act:json', label: 'Export filtered JSON report', group: 'Export', icon: Download, run: () => { window.location.assign(exportURL('report.json', query)) } },
+      ]),
     ]
-    return [...navEntries, ...viewEntries, ...quickActions].filter((item) => !q || item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q))
-  }, [allNav, commandQuery, filterOpen, locale, navigate, query, savedViews, setLocale, t, theme])
+    const matching = [...navEntries, ...viewEntries, ...quickActions].filter((item) => !q || item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q))
+    return [...matching, ...sessionEntries]
+  }, [allNav, commandQuery, foundSessions, sessionSearch, filterOpen, locale, navigate, query, savedViews, setLocale, t, theme])
 
   const unreadCount = useMemo(() => (notifications?.items ?? []).filter((n) => !n.read_at).length, [notifications])
-  const hasActiveFilters = Object.entries(filters).some(([k, v]) => k !== 'from' && k !== 'to' && Boolean(v))
+  const activeFilters = Object.entries(filters).filter(([key, value]) => key !== 'from' && key !== 'to' && value).length
+  const usesFilters = filteredRoutes.has(location.pathname)
 
-  const datePresets = [
-    { label: 'Today', from: calendarDay(), to: calendarDay() },
-    { label: '7D', from: calendarDay(7), to: calendarDay() },
-    { label: '14D', from: calendarDay(14), to: calendarDay() },
-    { label: '30D', from: calendarDay(30), to: calendarDay() },
-    { label: '90D', from: calendarDay(90), to: calendarDay() },
-    { label: 'YTD', from: `${calendarDay().slice(0, 4)}-01-01`, to: calendarDay() },
-  ]
+  const datePresets = ([['Today', 0], ['7 days', 7], ['14 days', 14], ['30 days', 30], ['90 days', 90], ['365 days', 365]] as const).map(([label, days]) => ({ label, from: calendarDay(days), to: calendarDay() }))
+  const activePreset = datePresets.find((preset) => preset.from === filters.from && preset.to === filters.to)
 
   return (
     <div className={collapsed ? 'app-shell sidebar-collapsed' : 'app-shell'}>
@@ -300,8 +301,8 @@ export function Layout() {
       {mobile && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobile(false)} />}
       <aside className={mobile ? 'sidebar mobile-open' : 'sidebar'} aria-label={t('navigation')}>
         <div className="brand">
-          <div className="brand-mark"><span /><span /><span /></div>
-          <div className="brand-name">Agent<span>Bench</span></div>
+          <BrandMark />
+          <span className="brand-name">AgentBench</span>
           <Button variant="ghost" size="sm" className="mobile-close" onClick={() => setMobile(false)} aria-label="Close navigation"><X size={18} /></Button>
         </div>
         <nav className="nav-scroll">
@@ -330,7 +331,6 @@ export function Layout() {
           )}
         </nav>
         <div className="sidebar-footer">
-          <NavLink to="/welcome" className="nav-item"><ShieldCheck size={17} /><span>{t('welcome')}</span></NavLink>
           <button className="collapse-button" onClick={toggleCollapsed} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
             <ChevronLeft size={16} /><span>Collapse</span>
           </button>
@@ -338,88 +338,67 @@ export function Layout() {
       </aside>
 
       <div className="main-shell">
+        {isDemo && <div className="demo-bar"><span>Demo with invented data. <span className="demo-hint">Changes last until you reload.</span></span><a href="/welcome#setup">Set up your own</a></div>}
         <header className="topbar">
-          <div className="topbar-left">
-            <Button variant="ghost" size="sm" className="mobile-menu" onClick={() => setMobile(true)} aria-label="Open navigation"><Menu size={20} /></Button>
-            <button className="command-trigger" onClick={() => { setCommands(true); setSelectedCmd(0) }}>
-              <Search size={15} /><span>Jump to…</span><kbd>⌘ K</kbd>
-            </button>
-          </div>
+          <Button variant="ghost" size="sm" className="mobile-menu" onClick={() => setMobile(true)} aria-label="Open navigation"><Menu size={20} /></Button>
+          <button type="button" className="command-trigger" aria-label="Search or jump to" onClick={() => { setCommands(true); setSelectedCmd(0) }}>
+            <Search size={16} /><span>Search or jump to…</span><kbd>{/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'}</kbd>
+          </button>
           <div className="topbar-right">
-            <div className={`live-indicator sse-${sseState}`} title="Real-time SSE stream with 30-second polling fallback">
-              <span />{sseState === 'live' ? 'Live SSE' : sseState === 'reconnecting' ? 'Reconnecting…' : 'Polling'}
-            </div>
-            <Button variant={hasActiveFilters ? 'primary' : 'secondary'} size="sm" onClick={() => setFilterOpen(!filterOpen)} aria-expanded={filterOpen}>
-              <ChartNoAxesCombined size={15} />Filters
-            </Button>
-            <div className="notif-anchor">
-              <Button variant="ghost" size="sm" aria-label={t('notifications')} aria-expanded={notifOpen} onClick={() => setNotifOpen(!notifOpen)} className="notif-btn">
-                <Bell size={16} />
-                {unreadCount > 0 && <span className="notif-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>}
-              </Button>
-              {notifOpen && (
-                <div className="notif-popover" role="region" aria-label={t('notifications')}>
-                  <div className="notif-popover-head">
-                    <strong>{t('notifications')}</strong>
-                    {unreadCount > 0 && (
-                      <Button variant="ghost" size="sm" onClick={() => markAllRead.mutate()}>
-                        <CheckCheck size={14} />{t('markAllRead')}
-                      </Button>
-                    )}
-                  </div>
-                  <div className="notif-popover-list">
-                    {!notifications?.items.length ? (
-                      <p className="muted-text notif-empty">No alerts yet. Collector, renewal and budget alerts appear here.</p>
-                    ) : (
-                      notifications.items.slice(0, 8).map((item) => (
-                        <div key={item.id} className={item.read_at ? 'notif-item' : 'notif-item unread'}>
-                          <div className="notif-item-top">
-                            <Badge tone={item.severity === 'critical' ? 'bad' : item.severity === 'warning' ? 'warn' : 'info'}>{item.severity}</Badge>
-                            <small>{formatDate(item.created_at)}</small>
-                          </div>
-                          <strong>{item.title}</strong>
-                          <p>{item.message}</p>
-                          {!item.read_at && <Button variant="ghost" size="sm" onClick={() => markRead.mutate(item.id)}>Mark read</Button>}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <div className="notif-popover-foot">
-                    <button type="button" className="text-link" onClick={() => { setNotifOpen(false); navigate('/settings') }}>View all in Settings →</button>
-                  </div>
-                </div>
-              )}
-            </div>
-            <select className="compact-select" aria-label={t('theme')} value={theme} onChange={(event) => setTheme(event.target.value as Theme)}>
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
-              <option value="system">System</option>
-            </select>
-            <Button variant="ghost" size="sm" aria-label={t('language')} onClick={() => setLocale(locale === 'en' ? 'ro' : 'en')}>{locale.toUpperCase()}</Button>
-            <div className="user-menu">
-              <span className="avatar">{user.email.slice(0, 1).toUpperCase()}</span>
-              <button onClick={logout} title={t('signOut')}><span className="user-email">{user.email}</span></button>
-            </div>
+            {!isDemo && <span className={`live-indicator sse-${sseState}`} title="New data appears as it is recorded. If the live stream drops, pages refresh every 30 seconds.">{sseState === 'live' ? 'Live' : sseState === 'reconnecting' ? 'Reconnecting' : 'Polling'}</span>}
+            {usesFilters && (
+              <>
+                <select className="compact-select" aria-label="Date range" value={activePreset?.label ?? 'custom'} onChange={(event) => { const preset = datePresets.find((item) => item.label === event.target.value); if (preset) setFilters({ ...filters, from: preset.from, to: preset.to }); else setFilterOpen(true) }}>
+                  {datePresets.map((preset) => <option key={preset.label} value={preset.label}>{preset.label}</option>)}
+                  <option value="custom">Custom…</option>
+                </select>
+                <Button variant="secondary" size="sm" className="filter-button" onClick={() => setFilterOpen(!filterOpen)} aria-label="Filters" aria-expanded={filterOpen}>
+                  <SlidersHorizontal size={16} /><span>Filters</span>{activeFilters > 0 && <b>{activeFilters}</b>}
+                </Button>
+              </>
+            )}
+            <button type="button" className="icon-button" popoverTarget="notifications-popover" aria-label={t('notifications')}>
+              <Bell size={18} />{unreadCount > 0 && <span className="notif-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>}
+            </button>
+            <button type="button" className="avatar" popoverTarget="account-popover" aria-label="Account">{user.email.slice(0, 1).toUpperCase()}</button>
           </div>
         </header>
 
-        {filterOpen && (
+        <div id="notifications-popover" popover="auto" className="popover" aria-label={t('notifications')}>
+          <div className="popover-head">
+            <strong>{t('notifications')}</strong>
+            {unreadCount > 0 && <Button variant="ghost" size="sm" onClick={() => markAllRead.mutate()}><CheckCheck size={14} />{t('markAllRead')}</Button>}
+          </div>
+          <div className="notif-list">
+            {!notifications?.items.length && <p className="empty-inline">No alerts yet. Budget, renewal and collector alerts appear here.</p>}
+            {notifications?.items.slice(0, 8).map((item) => (
+              <div key={item.id} className={item.read_at ? 'notif-item' : 'notif-item unread'}>
+                <div><Badge tone={item.severity === 'critical' ? 'bad' : item.severity === 'warning' ? 'warn' : 'info'}>{item.severity}</Badge><small>{formatDate(item.created_at)}</small></div>
+                <strong>{item.title}</strong>
+                <p>{item.message}</p>
+                {!item.read_at && <Button variant="ghost" size="sm" onClick={() => markRead.mutate(item.id)}>Mark read</Button>}
+              </div>
+            ))}
+          </div>
+          <Link to="/settings?tab=notifications" className="popover-foot" onClick={closePopover}>All notifications</Link>
+        </div>
+
+        <div id="account-popover" popover="auto" className="popover account" aria-label="Account">
+          <div className="popover-head"><strong>{user.email}</strong></div>
+          <label><span>{t('theme')}</span>
+            <select value={theme} onChange={(event) => setTheme(event.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+          </label>
+          <label><span>{t('language')}</span>
+            <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}><option value="en">English</option><option value="ro">Română</option></select>
+          </label>
+          <Link to="/settings?tab=security" onClick={closePopover}><ShieldCheck size={16} />Security</Link>
+          <a href="/welcome"><Info size={16} />{t('welcome')}</a>
+          <button type="button" onClick={logout}><LogOut size={16} />{isDemo ? 'Leave the demo' : t('signOut')}</button>
+        </div>
+
+        {filterOpen && usesFilters && (
           <div className="filter-panel">
-            <div className="filter-presets">
-              <span className="filter-preset-label">Range</span>
-              {datePresets.map((preset) => {
-                const active = filters.from === preset.from && filters.to === preset.to
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    className={active ? 'preset-pill active' : 'preset-pill'}
-                    onClick={() => setFilters({ ...filters, from: preset.from, to: preset.to })}
-                  >
-                    {preset.label}
-                  </button>
-                )
-              })}
+            <div className="filter-views">
               <div className="saved-views-inline">
                 {savedViews?.items.map((view) => (
                   <span key={view.id} className="saved-view-chip">
@@ -474,17 +453,16 @@ export function Layout() {
 
         <main id="main-content" className="main-content" tabIndex={-1}><Outlet /></main>
         <footer className="app-footer">
-          <span>AgentBench · self-hosted observability</span>
           <span>{t('notProductivity')}</span>
         </footer>
       </div>
 
       <nav className="mobile-bottom-nav" aria-label="Quick mobile navigation">
         {[
-          { path: '/', label: t('overview'), icon: Gauge },
-          { path: '/live', label: t('live'), icon: Activity },
+          { path: '/', label: t('overviewShort'), icon: Gauge },
+          { path: '/live', label: t('liveShort'), icon: Activity },
           { path: '/sessions', label: t('sessions'), icon: PanelsTopLeft },
-          { path: '/analytics/tokens', label: t('tokens'), icon: ChartNoAxesCombined },
+          { path: '/analytics/tokens', label: t('tokensShort'), icon: ChartNoAxesCombined },
         ].map((item) => {
           const Icon = item.icon
           const active = item.path === '/' ? location.pathname === '/' : location.pathname.startsWith(item.path)
@@ -497,11 +475,11 @@ export function Layout() {
         })}
         <button type="button" className={mobile ? 'mobile-tab active' : 'mobile-tab'} onClick={() => setMobile(true)}>
           <Menu size={18} />
-          <span>More</span>
+          <span>{t('more')}</span>
         </button>
       </nav>
 
-      <Dialog open={commands} onClose={() => setCommands(false)} title="Navigate AgentBench">
+      <Dialog open={commands} onClose={() => setCommands(false)} title="Search">
         <input
           ref={commandInput}
           className="command-input"
@@ -517,7 +495,7 @@ export function Layout() {
               setCommandQuery('')
             }
           }}
-          placeholder="Type a page, saved view or action…"
+          placeholder="Page, session, saved view or action"
         />
         <div className="command-results">
           {commandItems.map((item, idx) => {
@@ -542,8 +520,4 @@ export function Layout() {
       </Dialog>
     </div>
   )
-}
-
-export function ThemeIcon({ theme }: { theme: Theme }) {
-  return theme === 'dark' ? <Moon /> : theme === 'light' ? <Sun /> : <SunMoon />
 }

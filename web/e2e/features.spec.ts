@@ -12,7 +12,7 @@ test('interactive landing privacy sandbox, budgets, annotations, cost simulator 
   await expect(page.getByText(/Discarded before storage:.*transcript/)).toBeVisible()
 
   await page.setViewportSize({ width: 390, height: 844 })
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
   await page.setViewportSize({ width: 1440, height: 960 })
 
   // Sign in
@@ -20,7 +20,7 @@ test('interactive landing privacy sandbox, budgets, annotations, cost simulator 
   await page.getByLabel('Email address').fill('owner@example.test')
   await page.getByLabel('Password', { exact: true }).fill('synthetic-e2e-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { name: 'AI engineering, in focus.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
 
   // Overview heatmaps & JSON export
   await page.getByRole('tab', { name: '7×24 hours' }).click()

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, jsonBody } from '../lib/api'
-import { Button, Field, Notice } from '../components/ui'
+import { BrandMark, Button, Field, Notice } from '../components/ui'
 
 export function ResetPasswordPage() {
   const [params] = useSearchParams()
@@ -37,9 +37,8 @@ export function ResetPasswordPage() {
 
   return (
     <div className="auth-page">
-      <main className="auth-main">
-        <div className="auth-panel">
-          <div className="eyebrow">ACCOUNT RECOVERY</div>
+      <Link to="/welcome" className="wordmark"><BrandMark />AgentBench</Link>
+      <main className="auth-panel">
           <h1>Choose a new password</h1>
           <p>The one-time reset token is valid for 30 minutes. All existing sessions will be revoked.</p>
           {!token ? (
@@ -57,7 +56,6 @@ export function ResetPasswordPage() {
             </form>
           )}
           <Link to="/login" className="text-link">Back to sign in</Link>
-        </div>
       </main>
     </div>
   )

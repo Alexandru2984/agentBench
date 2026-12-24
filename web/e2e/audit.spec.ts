@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test'
-import path from 'node:path'
+import { gitFixture } from './env'
 
 test('filters, project Git, collectors, settings, administration and recovery are connected', async ({ page }) => {
   await page.goto('/login')
   await page.getByLabel('Email address').fill('owner@example.test')
   await page.getByLabel('Password', { exact: true }).fill('synthetic-e2e-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { name: 'AI engineering, in focus.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await page.getByLabel('Provider', { exact: true }).fill('synthetic-provider')
@@ -26,16 +26,19 @@ test('filters, project Git, collectors, settings, administration and recovery ar
   await page.getByLabel('Sort sessions').selectOption('tokens')
   await expect(page.getByRole('link', { name: /synthetic-model/ })).toBeVisible()
 
+  await page.getByRole('button', { name: 'Account', exact: true }).click()
   await page.getByLabel('Theme').selectOption('light')
   await expect(page.locator('html')).not.toHaveClass(/dark/)
   await page.getByLabel('Theme').selectOption('dark')
   await expect(page.locator('html')).toHaveClass(/dark/)
+  await page.keyboard.press('Escape')
+  await expect(page.getByLabel('Theme')).toBeHidden()
 
   await page.getByRole('link', { name: 'Projects', exact: true }).click()
   await page.getByRole('button', { name: 'Register project' }).click()
   await page.getByLabel('Project alias').fill('E2E project')
   await page.getByLabel('External identifier').fill('e2e-project')
-  await page.getByLabel('Existing Git work tree (optional)').fill(path.resolve('test-results/git-fixture'))
+  await page.getByLabel('Existing Git work tree (optional)').fill(gitFixture)
   await page.getByRole('button', { name: 'Register', exact: true }).click()
   await expect(page.getByText('E2E project', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Collect read-only Git snapshot' }).click()
@@ -55,7 +58,7 @@ test('filters, project Git, collectors, settings, administration and recovery ar
   await expect(page.getByRole('heading', { name: 'OpenCode', exact: true })).toBeVisible()
   await expect(page.getByText('Claude Code · OTLP HTTP/JSON opt-in')).toBeVisible()
   await page.getByRole('link', { name: 'Administration', exact: true }).click()
-  await expect(page.getByText('owner@example.test', { exact: true })).toBeVisible()
+  await expect(page.getByRole('row', { name: /owner@example\.test/ })).toBeVisible()
 
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.locator('select[name="locale"]').selectOption('ro')
@@ -67,7 +70,8 @@ test('filters, project Git, collectors, settings, administration and recovery ar
   await page.getByRole('button', { name: 'Run retention now' }).click()
   await expect(page.getByText(/Retention completed:/)).toBeVisible()
 
-  await page.getByRole('button', { name: 'owner@example.test' }).click()
+  await page.getByRole('button', { name: 'Account', exact: true }).click()
+  await page.getByRole('button', { name: 'Deconectare' }).click()
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
   await page.getByRole('button', { name: 'Forgot password?' }).click()
   await page.getByLabel('Recovery email').fill('owner@example.test')

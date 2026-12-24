@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowRight, CloudDownload, Database, FileJson, Flame, RefreshCw, ShieldAlert, TrendingDown, TrendingUp, Wrench, Zap } from 'lucide-react'
+import { ArrowRight, RefreshCw, TrendingDown, TrendingUp, Zap } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api, jsonBody } from '../lib/api'
-import { formatMoneyMicros, formatMoneyMinor, formatNumber, percent } from '../lib/format'
+import { calendarDay, formatBucket, formatMoneyMicros, formatMoneyMinor, formatNumber, percent } from '../lib/format'
 import { useFilterQuery, useIsAdmin } from '../components/Layout'
 import { AnalyticsChart } from '../components/Chart'
 import { ActivityCalendar, HourlyPunchcardHeatmap } from '../components/Heatmap'
+import { ExportLinks } from '../components/ExportLinks'
 import { ForecastCard } from '../components/Forecast'
+import { ModelBars } from '../components/Recap'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { BudgetRule, DimensionItem, InsightsResponse, Overview, TokenPoint } from '../lib/types'
 
@@ -72,21 +74,14 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader
-        eyebrow="WORKSPACE PULSE"
-        title="AI engineering, in focus."
-        description="Observed activity across your agents, models and projects. Unknown values stay unknown."
+        title="Overview"
+        description="Activity across your agents, models and projects."
         actions={
           <>
-            <a className="button button-secondary button-md" href={`/api/v1/export/usage.csv?${query}`}>
-              <CloudDownload size={15} />Export
-            </a>
-            <a className="button button-secondary button-md" href={`/api/v1/export/report.json?${query}`}>
-              <FileJson size={15} />JSON
-            </a>
+            <ExportLinks />
             {isAdmin && (
               <Button onClick={() => collect.mutate()} disabled={collect.isPending}>
-                <RefreshCw size={15} className={collect.isPending ? 'spin' : ''} />
-                {collect.isPending ? 'Collecting…' : 'Collect OpenCode'}
+                <RefreshCw size={16} className={collect.isPending ? 'spin' : ''} />{collect.isPending ? 'Collecting…' : 'Collect OpenCode'}
               </Button>
             )}
           </>
@@ -167,7 +162,7 @@ export function OverviewPage() {
             <div className="dashboard-grid">
               <Card
                 className="span-2"
-                title="Token flow"
+                title="Tokens per day"
                 action={
                   <div className="card-header-actions">
                     <Tabs
@@ -183,7 +178,7 @@ export function OverviewPage() {
                 {series?.series.length ? (
                   <AnalyticsChart
                     title="Daily processed tokens by category"
-                    labels={series.series.map((point) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(point.bucket)))}
+                    labels={series.series.map((point) => formatBucket(point.bucket))}
                     series={[
                       { name: 'Input', data: series.series.map((point) => point.input), stack: 'tokens', type: chartMode },
                       { name: 'Output', data: series.series.map((point) => point.output), stack: 'tokens', type: chartMode },
@@ -199,51 +194,27 @@ export function OverviewPage() {
 
               <ForecastCard query={query} />
 
-              <Card title="Workspace health">
-                <div className="health-list">
-                  <div>
-                    <span className="health-icon good"><Activity size={17} /></span>
-                    <span>Recently active sessions<small>Observed in the last 15 minutes</small></span>
-                    <strong>{data.active_sessions}</strong>
-                  </div>
-                  <div>
-                    <span className="health-icon"><CloudDownload size={17} /></span>
-                    <span>Collectors online<small>Heartbeat within 3 minutes</small></span>
-                    <strong>{data.collectors_online}</strong>
-                  </div>
-                  <div>
-                    <span className="health-icon"><Database size={17} /></span>
-                    <span>Registered projects<small>Explicitly registered only</small></span>
-                    <strong>{data.projects}</strong>
-                  </div>
-                </div>
-                <div className="coverage-box">
-                  <strong>Observed usage</strong>
-                  <p>{data.coverage.message}</p>
-                </div>
-              </Card>
-
               <Card
                 className="span-2"
-                title={<span><Flame size={15} />Activity heatmap</span>}
+                title="Activity"
                 action={
                   <Tabs
                     label="Heatmap mode"
                     value={heatTab}
                     onChange={(v) => setHeatTab(v as 'calendar' | 'punchcard')}
-                    items={[{ value: 'calendar', label: '91-day calendar' }, { value: 'punchcard', label: '7×24 hours' }]}
+                    items={[{ value: 'calendar', label: 'Calendar' }, { value: 'punchcard', label: '7×24 hours' }]}
                   />
                 }
               >
                 {heatTab === 'calendar' ? (
-                  <ActivityCalendar days={insights?.daily_heatmap ?? []} />
+                  <ActivityCalendar days={insights?.daily_heatmap ?? []} from={calendarDay(181)} />
                 ) : (
                   <HourlyPunchcardHeatmap data={insights?.hourly_punchcard ?? []} />
                 )}
               </Card>
 
               <Card
-                title={<span><ShieldAlert size={15} />Budget guardrails</span>}
+                title="Budgets"
                 action={<Link to="/budgets" className="text-link">Manage <ArrowRight size={13} /></Link>}
               >
                 {!budgets?.items.length ? (
@@ -275,24 +246,13 @@ export function OverviewPage() {
                 )}
               </Card>
 
-              <Card title="Model distribution" action={<Link to="/analytics/models" className="text-link">Compare <ArrowRight size={13} /></Link>}>
-                <div className="distribution-list">
-                  {models?.items.slice(0, 6).map((item) => {
-                    const maximum = models.items[0]?.tokens.total_processed ?? 1
-                    return (
-                      <div key={item.label}>
-                        <div><span>{item.label}</span><strong>{formatNumber(item.tokens.total_processed)}</strong></div>
-                        <div className="distribution-track">
-                          <span style={{ width: `${Math.min(100, ((item.tokens.total_processed ?? 0) / (maximum || 1)) * 100)}%` }} />
-                        </div>
-                      </div>
-                    )
-                  })}
-                  {!models?.items.length && <p className="muted-text">Model details unavailable for this range.</p>}
-                </div>
+              <Card title="Models" action={<Link to="/analytics/models" className="text-link">Compare <ArrowRight size={13} /></Link>}>
+                {models?.items.length
+                  ? <ModelBars models={models.items.slice(0, 6).map((item) => ({ model: item.label, tokens: item.tokens.total_processed ?? 0 }))} total={data.tokens.total_processed ?? 0} />
+                  : <p className="muted-text">No model details in this range.</p>}
               </Card>
 
-              <Card title={<span><Wrench size={15} />Observed insights &amp; tools</span>}>
+              <Card title="Worth a look">
                 {insights?.highlights.length ? (
                   <div className="insights-list">
                     {insights.highlights.map((h) => (
@@ -307,8 +267,8 @@ export function OverviewPage() {
                 )}
                 {!!insights?.tools.length && (
                   <div className="tool-mini-list">
-                    <div className="nav-label">Top tools observed</div>
-                    {insights.tools.slice(0, 5).map((tool) => (
+                    <h3>Most used tools</h3>
+                    {insights.tools.slice(0, 4).map((tool) => (
                       <div key={tool.category} className="tool-mini-row">
                         <span>{tool.category}</span>
                         <span>{formatNumber(tool.calls)} calls{tool.errors > 0 ? ` · ${tool.errors} err` : ''}</span>
@@ -318,14 +278,13 @@ export function OverviewPage() {
                 )}
               </Card>
 
-              <Card title="Quick paths">
-                <div className="quick-links">
-                  <Link to="/sessions"><span>Explore session metadata</span><ArrowRight size={15} /></Link>
-                  <Link to="/budgets"><span>Configure budget guardrails</span><ArrowRight size={15} /></Link>
-                  <Link to="/subscriptions"><span>Track subscription efficiency</span><ArrowRight size={15} /></Link>
-                  <Link to="/benchmarks"><span>Compare reproducible runs</span><ArrowRight size={15} /></Link>
-                  <Link to="/integrations"><span>Review integration coverage</span><ArrowRight size={15} /></Link>
-                </div>
+              <Card title="Right now">
+                <dl className="detail-list">
+                  <div><dt>Active in the last 15 minutes</dt><dd>{data.active_sessions}</dd></div>
+                  <div><dt>Collectors online</dt><dd>{data.collectors_online}</dd></div>
+                  <div><dt>Registered projects</dt><dd>{data.projects}</dd></div>
+                </dl>
+                <p className="field-note">{data.coverage.message}</p>
               </Card>
             </div>
           )}

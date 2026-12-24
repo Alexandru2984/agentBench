@@ -10,10 +10,10 @@ import { SharesCard } from '../components/Shares'
 import { SystemStatusCard } from '../components/SystemStatus'
 import { TwoFactorCard } from '../components/TwoFactor'
 import { WebhooksCard } from '../components/Webhooks'
-import { Badge, Button, Card, DataTable, Dialog, Field, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
+import { Badge, Button, Card, DataTable, Dialog, Field, Notice, PageHeader, Tabs } from '../components/ui'
 import type { AuthSessionInfo, User } from '../lib/types'
 
-interface Settings {
+export interface Settings {
   retention_resource_days: number
   retention_event_days: number
   retention_aggregate_days: number
@@ -25,7 +25,7 @@ interface Settings {
   registration_enabled: boolean
 }
 
-interface Notification {
+export interface Notification {
   id: string
   severity: string
   title: string
@@ -152,9 +152,8 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="YOUR WORKSPACE"
         title="Settings & privacy"
-        description="Control locale, retention, active sessions, security and deletion. Defaults favor privacy and bounded storage."
+        description="Language, security, notifications, sharing, retention and deletion."
       />
       <Tabs
         label="Settings section"
@@ -338,7 +337,7 @@ export function SettingsPage() {
   )
 }
 
-interface AdminUser extends User {
+export interface AdminUser extends User {
   active: boolean
   two_factor: boolean
   created_at: string
@@ -375,17 +374,10 @@ export function AdminPage() {
   return (
     <>
       <PageHeader
-        eyebrow="RESTRICTED SYSTEM AREA"
         title="Administration"
-        description="Manage account status, roles and private registration posture. No terminal, unrelated services or secret configuration is exposed."
+        description="Accounts, roles and the state of this installation."
         actions={isOwner ? <Button onClick={() => setCreateOpen(true)}><Plus size={15} />Create user</Button> : undefined}
       />
-      <div className="metric-grid">
-        <MetricCard label="Registered users" value={data?.items.length ?? '—'} />
-        <MetricCard label="Public registration" value="Disabled" detail="Owner-provisioned only" />
-        <MetricCard label="Remote execution" value="Disabled" detail="No shell endpoints" />
-        <MetricCard label="Secret display" value="Redacted" detail="Only one-time enrollment tokens" />
-      </div>
       <Card title={<span><UserCog size={16} />User management</span>}>
         <DataTable caption="Users" headers={['Email', 'Role', 'Status', 'Two-factor', 'Locale / timezone', 'Created', 'Actions']}>
           {data?.items.map((user) => (
@@ -427,7 +419,6 @@ export function AdminPage() {
         </DataTable>
       </Card>
       <SystemStatusCard />
-      <Notice>Administrative changes affect application accounts only. AgentBench never grants access to unrelated VPS services, databases or configuration.</Notice>
 
       <Dialog open={createOpen} onClose={() => { setCreateOpen(false); setFormError('') }} title="Provision private account">
         <form className="form-grid" onSubmit={submitCreate}>

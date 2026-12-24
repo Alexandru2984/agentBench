@@ -4,6 +4,10 @@ import { setDisplayLocale, setDisplayTimezone } from './format'
 export const messages = {
   en: {
     overview: 'Overview',
+    overviewShort: 'Overview',
+    liveShort: 'Live',
+    tokensShort: 'Tokens',
+    more: 'More',
     live: 'Live activity',
     sessions: 'Sessions',
     tokens: 'Token analytics',
@@ -68,6 +72,10 @@ export const messages = {
   },
   ro: {
     overview: 'Prezentare generală',
+    overviewShort: 'General',
+    liveShort: 'Live',
+    tokensShort: 'Tokenuri',
+    more: 'Mai mult',
     live: 'Activitate live',
     sessions: 'Sesiuni',
     tokens: 'Analiza tokenurilor',

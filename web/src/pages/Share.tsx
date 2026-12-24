@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import type { Recap } from '../lib/types'
 import { RecapView } from '../components/Recap'
-import { ErrorState, LoadingState } from '../components/ui'
+import { BrandMark, ErrorState, LoadingState } from '../components/ui'
 
 export function SharePage() {
   const { token = '' } = useParams()
@@ -12,7 +12,7 @@ export function SharePage() {
   useEffect(() => { if (data) document.title = `${data.title} · AgentBench` }, [data])
   return (
     <div className="share-page">
-      <header className="share-top"><Link to="/welcome" className="landing-logo"><div className="brand-mark"><span /><span /><span /></div>Agent<span>Bench</span></Link></header>
+      <header className="share-top"><Link to="/welcome" className="wordmark"><BrandMark />AgentBench</Link></header>
       <main>
         {error ? <ErrorState error={error} /> : !data ? <LoadingState /> : (
           <>

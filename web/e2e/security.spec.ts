@@ -46,7 +46,7 @@ test('two-factor authentication and collector rotation work end to end', async (
   await expect(page.getByRole('alert')).toContainText('incorrect')
   await page.getByLabel('Two-factor code').fill(totp(secret, step))
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { name: 'AI engineering, in focus.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
 
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.getByRole('tab', { name: 'Security' }).click()

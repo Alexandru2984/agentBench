@@ -2,6 +2,7 @@ import { useEffect, useRef, type ButtonHTMLAttributes, type DialogHTMLAttributes
 import { AlertCircle, CheckCircle2, DatabaseZap, Info, X } from 'lucide-react'
 import { useI18n } from '../lib/i18n'
 
+export function BrandMark() { return <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span> }
 export function Button({ variant = 'primary', size = 'md', className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'sm' | 'md' }) {
   return <button className={`button button-${variant} button-${size} ${className}`} {...props} />
 }
@@ -12,8 +13,8 @@ export function Card({ children, className = '', title, action }: { children: Re
 export function MetricCard({ label, value, detail, tone = 'default' }: { label: string; value: ReactNode; detail?: ReactNode; tone?: 'default' | 'accent' }) {
   return <div className={`metric-card metric-${tone}`}><div className="metric-label">{label}</div><div className="metric-value">{value}</div>{detail && <div className="metric-detail">{detail}</div>}</div>
 }
-export function PageHeader({ eyebrow, title, description, actions }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode }) {
-  return <div className="page-header"><div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1>{description && <p>{description}</p>}</div>{actions && <div className="page-actions">{actions}</div>}</div>
+export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
+  return <div className="page-header"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{actions && <div className="page-actions">{actions}</div>}</div>
 }
 export function EmptyState({ title, body, action }: { title?: string; body?: string; action?: ReactNode }) {
   const { t } = useI18n()
