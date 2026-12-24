@@ -26,6 +26,15 @@ export const formatMoneyMinor = (value: number | null | undefined, currency = 'U
 // Calendar dates such as renewals have no time of day and must not shift by timezone.
 const calendarDate = /^\d{4}-\d{2}-\d{2}$/
 export const formatDate = (value: string | null | undefined, includeTime = true): string => value == null ? '—' : new Intl.DateTimeFormat(displayLocale, { dateStyle: 'medium', timeZone: calendarDate.test(value) ? 'UTC' : displayTimezone, ...(includeTime && !calendarDate.test(value) ? { timeStyle: 'short' } : {}) }).format(new Date(value))
+// weekdayName takes 0 for Sunday, as PostgreSQL and JavaScript do. 2023-01-01 was a Sunday.
+export const weekdayName = (weekday: number, style: 'short' | 'long' = 'short'): string => new Intl.DateTimeFormat(displayLocale, { weekday: style, timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + weekday))
+export const formatHour = (hour: number): string => new Intl.DateTimeFormat(displayLocale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1, hour))
+export const formatBytes = (bytes: number): string => {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let unit = 0
+  while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++ }
+  return `${new Intl.NumberFormat(displayLocale, { maximumFractionDigits: 1 }).format(bytes)} ${units[unit]}`
+}
 export const formatDuration = (seconds: number | null | undefined): string => {
   if (seconds == null) return '—'
   if (seconds < 60) return `${Math.round(seconds)}s`

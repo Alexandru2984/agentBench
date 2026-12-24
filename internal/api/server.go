@@ -52,6 +52,7 @@ type Server struct {
 	closeOnce sync.Once
 	secrets   *secretbox.Box
 	webhooks  webhookSender
+	shares    shareCache
 	jobs      sync.WaitGroup
 	jobSlots  chan struct{}
 	handler   http.Handler
@@ -66,7 +67,7 @@ func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets f
 	if err != nil {
 		logger.Error("encryption key rejected; encrypted features are disabled", "error", err)
 	}
-	s := &Server{cfg: cfg, secrets: secrets, webhooks: webhook.NewClient(), store: database, auth: auth.New(database.Pool, auth.RetentionDefaults{ResourceDays: cfg.RetentionResourceDays, EventDays: cfg.RetentionEventDays, AggregateDays: cfg.RetentionAggregateDays}, secrets), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel, jobSlots: make(chan struct{}, 16)}
+	s := &Server{cfg: cfg, secrets: secrets, webhooks: webhook.NewClient(), shares: shareCache{entries: make(map[string]shareCacheEntry)}, store: database, auth: auth.New(database.Pool, auth.RetentionDefaults{ResourceDays: cfg.RetentionResourceDays, EventDays: cfg.RetentionEventDays, AggregateDays: cfg.RetentionAggregateDays}, secrets), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel, jobSlots: make(chan struct{}, 16)}
 	router.Use(s.requestMiddleware(), s.recoverPanics(), rejectMalformedQuery())
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		// Trusting nobody is the safe fallback for client address resolution.
@@ -147,6 +148,10 @@ func (s *Server) routes(router *gin.Engine) {
 	twoFactor.POST("/recovery-codes", s.regenerateRecoveryCodes)
 	v1.GET("/auth/security-events", s.requireAuth(), s.securityEvents)
 
+	v1.GET("/public/shares/:token", s.publicShare)
+	router.GET("/badge/:file", s.shareBadge)
+	router.HEAD("/badge/:file", s.shareBadge)
+
 	private := v1.Group("")
 	private.Use(s.requireAuth(), s.requireSameOrigin(), s.requireCSRF())
 	private.GET("/overview", s.overview)
@@ -155,6 +160,10 @@ func (s *Server) routes(router *gin.Engine) {
 	private.GET("/analytics/subscriptions", s.subscriptionAnalytics)
 	private.GET("/analytics/insights", s.analyticsInsights)
 	private.GET("/analytics/forecast", s.forecast)
+	private.GET("/analytics/year", s.yearInReview)
+	private.GET("/shares", s.listShares)
+	private.POST("/shares", s.createShare)
+	private.DELETE("/shares/:id", s.deleteShare)
 	private.GET("/sessions", s.listSessions)
 	private.GET("/sessions/:id", s.sessionDetail)
 	private.GET("/sessions/:id/timeline", s.sessionTimeline)
@@ -218,6 +227,7 @@ func (s *Server) routes(router *gin.Engine) {
 	private.PATCH("/settings", s.updateSettings)
 	private.POST("/retention/run", s.runRetention)
 	private.DELETE("/data", s.deleteData)
+	private.GET("/admin/system", s.requireAdmin(), s.systemStatus)
 	private.GET("/admin/users", s.requireAdmin(), s.listUsers)
 	private.POST("/admin/users", s.requireAdmin(), s.createUser)
 	private.PATCH("/admin/users/:id", s.requireAdmin(), s.updateUser)
@@ -274,7 +284,7 @@ func (s *Server) requestMiddleware() gin.HandlerFunc {
 		}
 		c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
 		c.Next()
-		s.logger.Info("http request", "request_id", requestID, "method", c.Request.Method, "path", c.Request.URL.Path, "status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(), "client", c.ClientIP())
+		s.logger.Info("http request", "request_id", requestID, "method", c.Request.Method, "path", loggedPath(c), "status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(), "client", c.ClientIP())
 	}
 }
 
@@ -285,7 +295,7 @@ func (s *Server) rowsFailed(c *gin.Context, rows pgx.Rows) bool {
 	if err == nil {
 		return false
 	}
-	s.logger.Error("reading query results failed", "request_id", c.GetString("requestID"), "path", c.Request.URL.Path, "error", err)
+	s.logger.Error("reading query results failed", "request_id", c.GetString("requestID"), "path", loggedPath(c), "error", err)
 	respondError(c, http.StatusInternalServerError, "database_error", "Unable to read the complete result")
 	return true
 }
@@ -297,7 +307,7 @@ func (s *Server) recoverPanics() gin.HandlerFunc {
 				if err, ok := value.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(value)
 				}
-				s.logger.Error("request panicked", "request_id", c.GetString("requestID"), "path", c.Request.URL.Path, "panic", fmt.Sprint(value))
+				s.logger.Error("request panicked", "request_id", c.GetString("requestID"), "path", loggedPath(c), "panic", fmt.Sprint(value))
 				if !c.Writer.Written() {
 					respondError(c, http.StatusInternalServerError, "internal_error", "Unexpected server error")
 				}
@@ -322,6 +332,18 @@ func rejectMalformedQuery() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// loggedPath prefers the route template: identifiers and share tokens in URLs do
+// not belong in log files.
+func loggedPath(c *gin.Context) string {
+	if route := c.FullPath(); route != "" {
+		return route
+	}
+	if strings.HasPrefix(c.Request.URL.Path, "/s/") {
+		return "/s/:token"
+	}
+	return c.Request.URL.Path
 }
 
 func (s *Server) apiHeaders() gin.HandlerFunc {

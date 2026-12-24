@@ -276,6 +276,58 @@ export interface ForecastResponse {
   method: string
 }
 
+export interface Recap {
+  from: string
+  to: string
+  tokens: { total: number; input: number; output: number; cache_read: number; cache_write: number; harness_cost_micros: number | null; models_used: number; harnesses_used: number }
+  days: { day: string; tokens: number }[]
+  active_days: number
+  longest_streak: number
+  current_streak: number
+  busiest_day: { day: string; tokens: number } | null
+  models: { model: string; tokens: number }[] | null
+}
+
+export interface YearReview {
+  year: number
+  complete: boolean
+  recap: Recap
+  sessions: number
+  longest_session_seconds: number | null
+  peak_hour: number | null
+  peak_weekday: number | null
+}
+
+export interface ShareLink {
+  id: string
+  title: string
+  token_prefix: string
+  range_days: number
+  show_models: boolean
+  show_cost: boolean
+  expires_at: string | null
+  created_at: string
+  expired: boolean
+}
+
+export interface SystemStatus {
+  revision: string
+  revision_time: string
+  go_version: string
+  postgres_version: string
+  schema_version: string
+  uptime_seconds: number
+  memory_bytes: number
+  goroutines: number
+  queue_depth: number
+  queue_capacity: number
+  db_connections: number
+  db_connections_max: number
+  database_bytes: number
+  tables: { name: string; bytes: number; rows_estimate: number }[]
+  features: { email: boolean; encryption: boolean; opencode_go_quota: boolean }
+}
+
 export interface Spread { median: number; q1: number; q3: number; n: number }
 
 export interface BenchmarkGroup {

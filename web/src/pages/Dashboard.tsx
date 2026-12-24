@@ -6,7 +6,7 @@ import { api, jsonBody } from '../lib/api'
 import { formatMoneyMicros, formatMoneyMinor, formatNumber, percent } from '../lib/format'
 import { useFilterQuery, useIsAdmin } from '../components/Layout'
 import { AnalyticsChart } from '../components/Chart'
-import { ActivityCalendarHeatmap, HourlyPunchcardHeatmap } from '../components/Heatmap'
+import { ActivityCalendar, HourlyPunchcardHeatmap } from '../components/Heatmap'
 import { ForecastCard } from '../components/Forecast'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { BudgetRule, DimensionItem, InsightsResponse, Overview, TokenPoint } from '../lib/types'
@@ -236,7 +236,7 @@ export function OverviewPage() {
                 }
               >
                 {heatTab === 'calendar' ? (
-                  <ActivityCalendarHeatmap data={insights?.daily_heatmap ?? []} />
+                  <ActivityCalendar days={insights?.daily_heatmap ?? []} />
                 ) : (
                   <HourlyPunchcardHeatmap data={insights?.hourly_punchcard ?? []} />
                 )}

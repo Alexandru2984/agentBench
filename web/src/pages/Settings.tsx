@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, CheckCheck, KeyRound, Laptop, LogOut, Plus, Save, ShieldAlert, Trash2, UserCog } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, deleteRequest, jsonBody, patchBody, setCSRFToken } from '../lib/api'
 import { formatDate, setDisplayTimezone, timezoneOptions } from '../lib/format'
 import { useI18n } from '../lib/i18n'
 import { useApp } from '../components/Layout'
+import { SharesCard } from '../components/Shares'
+import { SystemStatusCard } from '../components/SystemStatus'
 import { TwoFactorCard } from '../components/TwoFactor'
 import { WebhooksCard } from '../components/Webhooks'
 import { Badge, Button, Card, DataTable, Dialog, Field, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
@@ -44,7 +46,9 @@ export function SettingsPage() {
   const { user, setUser } = useApp()
   const { setLocale } = useI18n()
   const navigate = useNavigate()
-  const [tab, setTab] = useState('preferences')
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') ?? 'preferences'
+  const setTab = (value: string) => setParams({ tab: value }, { replace: true })
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteScope, setDeleteScope] = useState('project')
   const [deleteError, setDeleteError] = useState('')
@@ -161,6 +165,7 @@ export function SettingsPage() {
           { value: 'security', label: 'Security' },
           { value: 'sessions', label: `Active sessions (${authSessions?.items.length ?? 0})` },
           { value: 'notifications', label: 'Notifications' },
+          { value: 'sharing', label: 'Sharing' },
           { value: 'privacy', label: 'Retention & deletion' },
         ]}
       />
@@ -255,6 +260,7 @@ export function SettingsPage() {
         </Card>
       )}
 
+      {tab === 'sharing' && <SharesCard />}
       {tab === 'notifications' && <WebhooksCard />}
       {tab === 'notifications' && (
         <Card
@@ -420,6 +426,7 @@ export function AdminPage() {
           ))}
         </DataTable>
       </Card>
+      <SystemStatusCard />
       <Notice>Administrative changes affect application accounts only. AgentBench never grants access to unrelated VPS services, databases or configuration.</Notice>
 
       <Dialog open={createOpen} onClose={() => { setCreateOpen(false); setFormError('') }} title="Provision private account">

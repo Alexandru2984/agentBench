@@ -18,6 +18,8 @@ import { BenchmarksPage } from './pages/Benchmarks'
 import { BudgetsPage } from './pages/Budgets'
 import { CollectorsPage, ImportsPage, IntegrationsPage, LivePage } from './pages/Operations'
 import { AdminPage, SettingsPage } from './pages/Settings'
+import { SharePage } from './pages/Share'
+import { YearPage } from './pages/Year'
 import './styles.css'
 
 const queryClient = new QueryClient({
@@ -40,6 +42,7 @@ const routeTitles: Record<string, string> = {
   '/sessions': 'Sessions · AgentBench',
   '/analytics/tokens': 'Token analytics · AgentBench',
   '/analytics/models': 'Models & harnesses · AgentBench',
+  '/year': 'Year in review · AgentBench',
   '/projects': 'Projects · AgentBench',
   '/resources': 'Resources · AgentBench',
   '/quality': 'Quality reports · AgentBench',
@@ -93,6 +96,7 @@ function Application() {
       <Route path="/welcome" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage user={user} setUser={setUser} />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/s/:token" element={<SharePage />} />
       {user && (
         <Route element={<AppProviders user={user} setUser={setUser}><Layout /></AppProviders>}>
           <Route path="/" element={<OverviewPage />} />
@@ -101,6 +105,7 @@ function Application() {
           <Route path="/sessions/:id" element={<SessionDetailPage />} />
           <Route path="/analytics/tokens" element={<TokenAnalyticsPage />} />
           <Route path="/analytics/models" element={<ModelAnalyticsPage />} />
+          <Route path="/year" element={<YearPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/resources" element={<ResourcesPage />} />
           <Route path="/quality" element={<QualityPage />} />

@@ -1,160 +1,111 @@
-import { useMemo, useState } from 'react'
-import { formatFullNumber, formatMoneyMicros, formatNumber } from '../lib/format'
+import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { calendarDay, formatDate, formatMoneyMicros, formatNumber, weekdayName } from '../lib/format'
 
-interface DailyPoint {
-  day: string
-  tokens: number
-  harness_cost_micros: number | null
-  observations: number
+interface Cell { column: number; level: number; label: string; detail: string }
+interface Row { name: string; cells: Cell[] }
+
+const weekdays = [1, 2, 3, 4, 5, 6, 0]
+const levelFor = (value: number, maximum: number, steps: [number, number, number]) => {
+  if (value <= 0 || maximum <= 0) return 0
+  const ratio = value / maximum
+  return 1 + steps.filter((step) => ratio >= step).length
 }
 
-interface PunchPoint {
-  dow: number
-  hour: number
-  tokens: number
-  events: number
-}
+// HeatGrid is one tab stop: arrow keys move between cells, and pointing at or
+// tapping a cell shows its value.
+function HeatGrid({ label, summary, kind, rows, header }: { label: string; summary: string; kind: 'calendar' | 'punchcard'; rows: Row[]; header: { column: number; text: string }[] }) {
+  const id = useId()
+  const [active, setActive] = useState<[number, number] | null>(null)
+  const cell = active && rows[active[0]]?.cells[active[1]]
 
-const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-export function ActivityCalendarHeatmap({ data }: { data: DailyPoint[] }) {
-  const [hovered, setHovered] = useState<{ day: string; tokens: number; cost: number | null; obs: number } | null>(null)
-
-  const { cells, maxTokens, activeDays } = useMemo(() => {
-    const map = new Map<string, DailyPoint>()
-    for (const item of data) map.set(item.day, item)
-
-    const today = new Date()
-    const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
-    // Align to 13 full weeks (91 days) ending on Saturday of current week or today.
-    const list: { day: string; tokens: number; cost: number | null; obs: number; dow: number }[] = []
-    let max = 0
-    let active = 0
-    for (let offset = 90; offset >= 0; offset--) {
-      const d = new Date(end)
-      d.setUTCDate(d.getUTCDate() - offset)
-      const iso = d.toISOString().slice(0, 10)
-      const point = map.get(iso)
-      const tokens = point?.tokens ?? 0
-      if (tokens > max) max = tokens
-      if (tokens > 0) active++
-      list.push({ day: iso, tokens, cost: point?.harness_cost_micros ?? null, obs: point?.observations ?? 0, dow: d.getUTCDay() })
-    }
-    return { cells: list, maxTokens: max, activeDays: active }
-  }, [data])
-
-  const levelFor = (tokens: number): number => {
-    if (tokens <= 0 || maxTokens <= 0) return 0
-    const ratio = tokens / maxTokens
-    if (ratio < 0.2) return 1
-    if (ratio < 0.45) return 2
-    if (ratio < 0.75) return 3
-    return 4
+  const point = (event: PointerEvent) => {
+    const position = (event.target as HTMLElement).dataset.cell?.split('-').map(Number)
+    if (position) setActive([position[0]!, position[1]!])
+  }
+  const move = (event: KeyboardEvent) => {
+    const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key]
+    if (!step) return
+    event.preventDefault()
+    const row = Math.min(rows.length - 1, Math.max(0, (active?.[0] ?? 0) + step[0]!))
+    const cells = rows[row]!.cells
+    const column = (cell?.column ?? 0) + (active ? step[1]! : 0)
+    let nearest = 0
+    cells.forEach((item, index) => { if (Math.abs(item.column - column) < Math.abs(cells[nearest]!.column - column)) nearest = index })
+    setActive([row, nearest])
   }
 
   return (
-    <div className="heatmap-wrap">
+    <div className="heatmap">
       <div className="heatmap-meta">
-        <span>{activeDays} active days in the last 91 days</span>
-        {hovered ? (
-          <span className="heatmap-hover">
-            <strong>{hovered.day}</strong> · {formatFullNumber(hovered.tokens)} tokens · {hovered.obs} obs
-            {hovered.cost != null && hovered.cost > 0 ? ` · ${formatMoneyMicros(hovered.cost)}` : ''}
-          </span>
-        ) : (
-          <span className="heatmap-legend" aria-hidden="true">
-            Less <i className="heat-0" /><i className="heat-1" /><i className="heat-2" /><i className="heat-3" /><i className="heat-4" /> More
-          </span>
-        )}
+        <span>{summary}</span>
+        {cell
+          ? <span className="heatmap-value"><strong>{cell.label}</strong> {cell.detail}</span>
+          : <span className="heatmap-legend" aria-hidden="true">Less <i className="heat-0" /><i className="heat-1" /><i className="heat-2" /><i className="heat-3" /><i className="heat-4" /> More</span>}
       </div>
-      <div className="calendar-grid-scroll">
-        <div className="calendar-heatmap" role="grid" aria-label="91-day observed token activity heatmap">
-          {cells.map((cell) => {
-            const level = levelFor(cell.tokens)
-            return (
-              <button
-                key={cell.day}
-                type="button"
-                className={`heat-cell heat-${level}`}
-                aria-label={`${cell.day}: ${formatNumber(cell.tokens)} tokens, ${cell.obs} observations`}
-                onMouseEnter={() => setHovered(cell)}
-                onFocus={() => setHovered(cell)}
-                onMouseLeave={() => setHovered(null)}
-                onBlur={() => setHovered(null)}
-              />
-            )
-          })}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-export function HourlyPunchcardHeatmap({ data }: { data: PunchPoint[] }) {
-  const [hovered, setHovered] = useState<{ label: string; tokens: number; events: number } | null>(null)
-
-  const { lookup, maxEvents } = useMemo(() => {
-    const map = new Map<string, PunchPoint>()
-    let max = 0
-    for (const p of data) {
-      map.set(`${p.dow}-${p.hour}`, p)
-      if (p.events > max) max = p.events
-    }
-    return { lookup: map, maxEvents: max }
-  }, [data])
-
-  const levelFor = (events: number): number => {
-    if (events <= 0 || maxEvents <= 0) return 0
-    const r = events / maxEvents
-    if (r < 0.25) return 1
-    if (r < 0.5) return 2
-    if (r < 0.75) return 3
-    return 4
-  }
-
-  return (
-    <div className="heatmap-wrap">
-      <div className="heatmap-meta">
-        <span>Event intensity by day of week and hour</span>
-        {hovered ? (
-          <span className="heatmap-hover">
-            <strong>{hovered.label}</strong> · {hovered.events} events · {formatNumber(hovered.tokens)} tokens
-          </span>
-        ) : (
-          <span className="muted-text">Hover or focus any cell</span>
-        )}
-      </div>
-      <div className="punchcard-scroll">
-        <div className="punchcard-grid" role="grid" aria-label="Day and hour activity punchcard">
-          <div className="punch-corner" />
-          {Array.from({ length: 24 }, (_, hour) => (
-            <div key={hour} className="punch-hour">{hour % 3 === 0 ? `${String(hour).padStart(2, '0')}` : ''}</div>
-          ))}
-          {dayLabels.map((dayName, dow) => (
-            <div key={dayName} className="punch-row-contents">
-              <div className="punch-day">{dayName}</div>
-              {Array.from({ length: 24 }, (_, hour) => {
-                const point = lookup.get(`${dow}-${hour}`)
-                const events = point?.events ?? 0
-                const tokens = point?.tokens ?? 0
-                const label = `${dayName} ${String(hour).padStart(2, '0')}:00`
-                return (
-                  <button
-                    key={hour}
-                    type="button"
-                    className={`punch-cell heat-${levelFor(events)}`}
-                    aria-label={`${label}: ${events} events, ${formatNumber(tokens)} tokens`}
-                    onMouseEnter={() => setHovered({ label, tokens, events })}
-                    onFocus={() => setHovered({ label, tokens, events })}
-                    onMouseLeave={() => setHovered(null)}
-                    onBlur={() => setHovered(null)}
-                  />
-                )
-              })}
+      <div className="heatmap-scroll" ref={(element) => { if (element && kind === 'calendar') element.scrollLeft = element.scrollWidth }}>
+        <div
+          className={`heatmap-grid ${kind}`} role="grid" aria-label={label} tabIndex={0}
+          aria-activedescendant={active ? `${id}-${active[0]}-${active[1]}` : undefined}
+          onKeyDown={move} onPointerOver={point} onPointerDown={point} onPointerLeave={() => setActive(null)} onBlur={() => setActive(null)}
+        >
+          {header.map((item) => <span key={item.column} className="heat-head" style={{ gridColumn: item.column + 1 }} aria-hidden="true">{item.text}</span>)}
+          {rows.map((row, r) => (
+            <div key={row.name} role="row" className="heat-row">
+              <span className="heat-name" role="rowheader" style={{ gridRow: r + 2 }}>{row.name}</span>
+              {row.cells.map((item, c) => (
+                <i
+                  key={item.column} id={`${id}-${r}-${c}`} role="gridcell" data-cell={`${r}-${c}`} aria-label={`${item.label}: ${item.detail}`}
+                  className={`heat-cell heat-${item.level}${active?.[0] === r && active[1] === c ? ' current' : ''}`} style={{ gridRow: r + 2, gridColumn: item.column + 1 }}
+                />
+              ))}
             </div>
           ))}
         </div>
       </div>
     </div>
   )
+}
+
+interface CalendarDay { day: string; tokens: number; harness_cost_micros?: number | null; observations?: number }
+
+export function ActivityCalendar({ days, from = calendarDay(90), to = calendarDay(), label = 'Daily token activity' }: { days: CalendarDay[]; from?: string; to?: string; label?: string }) {
+  const { rows, header, active, total } = useMemo(() => {
+    const byDay = new Map(days.map((item) => [item.day, item]))
+    const maximum = Math.max(0, ...days.map((item) => item.tokens))
+    const rows: Row[] = weekdays.map((weekday) => ({ name: weekdayName(weekday), cells: [] }))
+    const header: { column: number; text: string }[] = []
+    let column = 1, active = 0, total = 0
+    for (let date = new Date(`${from}T00:00:00Z`); date <= new Date(`${to}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + 1)) {
+      const day = date.toISOString().slice(0, 10)
+      const row = (date.getUTCDay() + 6) % 7
+      if (row === 0 && total > 0) column++
+      if (date.getUTCDate() === 1) header.push({ column, text: new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' }).format(date) })
+      const item = byDay.get(day)
+      const tokens = item?.tokens ?? 0
+      if (tokens > 0) active++
+      total++
+      const cost = item?.harness_cost_micros ? `, ${formatMoneyMicros(item.harness_cost_micros)}` : ''
+      rows[row]!.cells.push({ column, level: levelFor(tokens, maximum, [.2, .45, .75]), label: formatDate(day), detail: tokens > 0 ? `${formatNumber(tokens)} tokens${cost}` : 'No activity' })
+    }
+    return { rows, header, active, total }
+  }, [days, from, to])
+  return <HeatGrid kind="calendar" label={label} summary={`${active} active days out of ${total}`} rows={rows} header={header} />
+}
+
+interface PunchPoint { dow: number; hour: number; tokens: number; events: number }
+
+export function HourlyPunchcardHeatmap({ data }: { data: PunchPoint[] }) {
+  const rows = useMemo(() => {
+    const lookup = new Map(data.map((item) => [`${item.dow}-${item.hour}`, item]))
+    const maximum = Math.max(0, ...data.map((item) => item.events))
+    return weekdays.map((dow) => ({
+      name: weekdayName(dow),
+      cells: Array.from({ length: 24 }, (_, hour) => {
+        const point = lookup.get(`${dow}-${hour}`)
+        return { column: hour + 1, level: levelFor(point?.events ?? 0, maximum, [.25, .5, .75]), label: `${weekdayName(dow)} ${String(hour).padStart(2, '0')}:00`, detail: `${point?.events ?? 0} events, ${formatNumber(point?.tokens ?? 0)} tokens` }
+      }),
+    }))
+  }, [data])
+  const header = Array.from({ length: 8 }, (_, index) => ({ column: index * 3 + 1, text: String(index * 3).padStart(2, '0') }))
+  return <HeatGrid kind="punchcard" label="Day and hour activity punchcard" summary="Events by weekday and hour" rows={rows} header={header} />
 }

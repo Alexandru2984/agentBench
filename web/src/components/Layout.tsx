@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Activity, ArrowDownToLine, Bell, Bookmark, Cable, ChartNoAxesCombined, CheckCheck, ChevronLeft,
+  Activity, ArrowDownToLine, Bell, Bookmark, Cable, CalendarHeart, ChartNoAxesCombined, CheckCheck, ChevronLeft,
   CloudDownload, Code2, CreditCard, Database, Download, FlaskConical, Gauge, HardDrive, Menu,
   Moon, PanelsTopLeft, Search, Settings, ShieldAlert, ShieldCheck, Sun, SunMoon, Trash2, X,
   type LucideIcon,
@@ -72,6 +72,7 @@ const navGroups: { label: string; items: { path: string; key: MessageKey; icon: 
     items: [
       { path: '/analytics/tokens', key: 'tokens', icon: ChartNoAxesCombined },
       { path: '/analytics/models', key: 'models', icon: Code2 },
+      { path: '/year', key: 'year', icon: CalendarHeart },
       { path: '/projects', key: 'projects', icon: Database },
       { path: '/benchmarks', key: 'benchmarks', icon: FlaskConical },
       { path: '/quality', key: 'quality', icon: ShieldCheck },
