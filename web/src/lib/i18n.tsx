@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { setDisplayLocale, setDisplayTimezone } from './format'
+import { loadLocale, type Locale } from './translate'
 
 export const messages = {
   en: {
@@ -86,20 +87,20 @@ export const messages = {
     benchmarks: 'Benchmark-uri',
     subscriptions: 'Abonamente',
     budgets: 'Bugete și alerte',
-    quotas: 'Snapshot-uri cotă',
+    quotas: 'Cote',
     pricing: 'Prețuri',
     collectors: 'Colectoare',
     integrations: 'Integrări',
     imports: 'Import și export',
     settings: 'Setări',
     admin: 'Administrare',
-    quality: 'Rapoarte calitate',
+    quality: 'Rapoarte de calitate',
     signIn: 'Autentificare',
     signOut: 'Deconectare',
     search: 'Căutare',
     loading: 'Se încarcă',
     noData: 'Nicio telemetrie în interval',
-    noDataBody: 'Conectează OpenCode, importă un export oficial sau înrolează un colector. Graficele goale nu sunt completate cu statistici demo.',
+    noDataBody: 'Conectează OpenCode, importă un export oficial sau înregistrează un colector. Graficele goale nu sunt completate cu date inventate.',
     collectOpenCode: 'Colectare OpenCode',
     last30Days: 'Ultimele 30 de zile',
     from: 'De la',
@@ -109,10 +110,10 @@ export const messages = {
     exportJSON: 'Export JSON',
     dataQuality: 'Calitatea datelor',
     observedUsage: 'Utilizare observată',
-    notProductivity: 'Volumul de tokenuri, commituri și apeluri de unelte descrie activitatea — nu productivitatea sau calitatea codului.',
+    notProductivity: 'Volumul de tokenuri, commituri și apeluri de unelte descrie activitatea, nu productivitatea sau calitatea codului.',
     theme: 'Temă',
     language: 'Limbă',
-    navigation: 'Navigație',
+    navigation: 'Navigare',
     close: 'Închide',
     save: 'Salvează',
     cancel: 'Anulează',
@@ -128,7 +129,7 @@ export const messages = {
     input: 'Intrare',
     reasoning: 'Raționament',
     sessionsObserved: 'Sesiuni observate',
-    requestActivity: 'Activitate cereri / pași',
+    requestActivity: 'Cereri și pași',
     apiCost: 'Cost raportat de harness',
     monthlySpend: 'Abonamente lunare',
     noRankings: 'Compară măsurători fără clasamente înșelătoare.',
@@ -140,29 +141,45 @@ export const messages = {
   },
 } as const
 
-export type Locale = keyof typeof messages
 export type MessageKey = keyof typeof messages.en
 
-const I18nContext = createContext<{ locale: Locale; setLocale: (locale: Locale) => void; t: (key: MessageKey) => string }>({
+/** The language chosen on this device, otherwise the language of the browser. */
+export const preferredLocale = (): Locale => {
+  const stored = localStorage.getItem('agentbench.locale')
+  return (stored ?? navigator.language).startsWith('ro') ? 'ro' : 'en'
+}
+
+export async function startLocale(): Promise<void> {
+  const locale = preferredLocale()
+  // Without its dictionary the interface still works, in English.
+  await loadLocale(locale).catch(() => undefined)
+  setDisplayLocale(locale)
+}
+
+const I18nContext = createContext<{ locale: Locale; setLocale: (locale: Locale) => Promise<void>; t: (key: MessageKey) => string }>({
   locale: 'en',
-  setLocale: () => undefined,
+  setLocale: async () => undefined,
   t: (key) => messages.en[key],
 })
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    const initial = localStorage.getItem('agentbench.locale') === 'ro' ? 'ro' : 'en'
-    setDisplayLocale(initial)
-    return initial
-  })
-  const setLocale = (next: Locale) => {
+  const [locale, setLocaleState] = useState<Locale>(preferredLocale)
+  const setLocale = async (next: Locale) => {
+    await loadLocale(next)
     localStorage.setItem('agentbench.locale', next)
     setDisplayLocale(next)
     setLocaleState(next)
-    document.documentElement.lang = next
   }
   return <I18nContext.Provider value={{ locale, setLocale, t: (key) => messages[locale][key] }}>{children}</I18nContext.Provider>
 }
 
 export const useI18n = () => useContext(I18nContext)
 export { setDisplayTimezone }
+export type { Locale }
+
+/** For pages without the account menu. */
+export function LanguageSwitch() {
+  const { locale, setLocale } = useI18n()
+  const next = locale === 'en' ? 'ro' : 'en'
+  return <button type="button" className="language-switch" lang={next} onClick={() => void setLocale(next)}>{next === 'ro' ? 'Română' : 'English'}</button>
+}

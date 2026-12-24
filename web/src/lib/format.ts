@@ -1,3 +1,5 @@
+import { tr } from './translate'
+
 let displayLocale = 'en'
 let displayTimezone = 'UTC'
 export const setDisplayLocale = (locale: string) => { displayLocale = locale === 'ro' ? 'ro-RO' : 'en' }
@@ -36,6 +38,7 @@ export const formatBucket = (value: string, bucket = 'day'): string => {
 }
 // weekdayName takes 0 for Sunday, as PostgreSQL and JavaScript do. 2023-01-01 was a Sunday.
 export const weekdayName = (weekday: number, style: 'short' | 'long' = 'short'): string => new Intl.DateTimeFormat(displayLocale, { weekday: style, timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + weekday))
+export const monthName = (date: Date): string => new Intl.DateTimeFormat(displayLocale, { month: 'short', timeZone: 'UTC' }).format(date)
 export const formatHour = (hour: number): string => new Intl.DateTimeFormat(displayLocale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1, hour))
 export const formatBytes = (bytes: number): string => {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
@@ -49,9 +52,10 @@ export const formatDuration = (seconds: number | null | undefined): string => {
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
 }
-export const percent = (value: number | null | undefined): string => value == null ? '—' : `${(value * 100).toFixed(1)}%`
+export const decimal = (value: number, digits = 1): string => new Intl.NumberFormat(displayLocale, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value)
+export const percent = (value: number | null | undefined): string => value == null ? '—' : new Intl.NumberFormat(displayLocale, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value)
 export const isRecentlyObserved = (value: string | null): boolean => value != null && Date.now() - new Date(value).getTime() < 15 * 60 * 1000
-export const safeText = (value: string | null | undefined): string => value || 'Unavailable'
+export const safeText = (value: string | null | undefined): string => value || tr('Unavailable')
 export const safeExternalURL = (value: string | null | undefined): string | null => {
   if (!value) return null
   try {

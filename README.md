@@ -311,7 +311,7 @@ Read [security/threat model](docs/security.md) and [privacy/compliance](docs/com
 - Historical OpenCode session snapshots are cumulative, not per-request traces. Exact request timing and tool intervals require an event-level source.
 - Per-harness CPU, memory and I/O are Linux only. Windows has no load average.
 - Email verification and passkeys are not included.
-- The Romanian interface covers navigation and common actions; many page texts are still English.
+- Emails and webhook messages are in English.
 - Codex CLI does not export the full duration of a request, so only its time to first token is shown.
 - Email requires a dedicated Resend credential and explicit opt-in. No email is sent when unconfigured.
 - Benchmarks are manually initiated; repeated-run statistical analysis is descriptive and does not prove a universal model winner.
@@ -323,11 +323,10 @@ See the requirement-by-requirement evidence in [feature coverage](docs/feature-c
 
 1. Additional official event-level adapters with equivalent privacy guarantees.
 2. Per-harness resource figures on macOS and Windows.
-3. Complete Romanian translation.
-4. Saved report templates and a scheduled summary.
-5. Passkeys.
+3. Saved report templates and a scheduled summary.
+4. Passkeys.
 
-Done since 0.2.0: macOS and Windows host sampling, collector enrollment for existing hosts, repeated-run statistics, and TOTP with recovery codes.
+Done since 0.2.0: macOS and Windows host sampling, collector enrollment for existing hosts, repeated-run statistics, TOTP with recovery codes, live Codex CLI telemetry and a complete Romanian interface.
 
 ## License
 

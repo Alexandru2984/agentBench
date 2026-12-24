@@ -17,6 +17,10 @@ Keep the modular monolith simple. Prefer standard Go facilities, parameterized P
 
 Use synthetic fixtures only. Never commit `.env`, real telemetry, raw sessions, credentials, private exports or production reports. Do not add private dashboard scraping, undocumented endpoints, credential extraction, TLS interception or quota-limit probing. Verify current official documentation and record the verification date.
 
+## Interface text
+
+Write interface text in English inside `tr('…')`, or `trn(count, one, other)` when it depends on a count, and add the Romanian text to `web/src/locales/ro.ts`. Call them while rendering, not in module constants. `npm test` fails when a text or an API error message has no translation.
+
 ## Git
 
 Use short English commit subjects and scoped commits. Do not add AI/agent attribution, co-author trailers or generated signatures. Do not change global Git settings, rewrite history or force push. Keep repository documentation in English; application localization may include English and Romanian.

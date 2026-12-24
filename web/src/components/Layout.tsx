@@ -13,6 +13,7 @@ import { useI18n, setDisplayTimezone, type Locale, type MessageKey } from '../li
 import { applyTheme, storedTheme, type Theme } from '../lib/theme'
 import type { Project, SavedView, SessionItem, User } from '../lib/types'
 import { Badge, BrandMark, Button, Dialog } from './ui'
+import { tr, trn, trServer } from '../lib/translate'
 
 export interface Filters {
   from: string
@@ -257,31 +258,31 @@ export function Layout() {
     const navEntries = allNav.map((item) => ({
       id: `nav:${item.path}`,
       label: t(item.key),
-      group: 'Page',
+      group: tr('Page'),
       icon: item.icon,
       run: () => navigate(item.path),
     }))
     const viewEntries = (savedViews?.items ?? []).map((view) => ({
       id: `view:${view.id}`,
-      label: `View: ${view.name}`,
-      group: 'Saved view',
+      label: tr('View: {name}', { name: view.name }),
+      group: tr('Saved view'),
       icon: Bookmark,
       run: () => applySavedView(view),
     }))
     const sessionEntries = (sessionSearch.length > 1 ? foundSessions?.items ?? [] : []).map((session) => ({
       id: `session:${session.id}`,
       label: `${session.model || session.external_id}, ${formatDate(session.last_event_at)}`,
-      group: 'Session',
+      group: tr('Session'),
       icon: PanelsTopLeft,
       run: () => navigate(`/sessions/${session.id}`),
     }))
     const quickActions = [
-      { id: 'act:theme', label: `Switch theme (current: ${theme})`, group: 'Action', icon: SunMoon, run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
-      { id: 'act:lang', label: `Switch language (${locale === 'en' ? 'Română' : 'English'})`, group: 'Action', icon: Code2, run: () => setLocale(locale === 'en' ? 'ro' : 'en') },
-      { id: 'act:filters', label: filterOpen ? 'Close filter bar' : 'Open filter bar', group: 'Action', icon: ChartNoAxesCombined, run: () => setFilterOpen(!filterOpen) },
+      { id: 'act:theme', label: tr('Switch theme (current: {theme})', { theme: tr(theme) }), group: tr('Action'), icon: SunMoon, run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
+      { id: 'act:lang', label: tr('Switch language ({language})', { language: locale === 'en' ? 'Română' : 'English' }), group: tr('Action'), icon: Code2, run: () => setLocale(locale === 'en' ? 'ro' : 'en') },
+      { id: 'act:filters', label: filterOpen ? tr('Close filter bar') : tr('Open filter bar'), group: tr('Action'), icon: ChartNoAxesCombined, run: () => setFilterOpen(!filterOpen) },
       ...(isDemo ? [] : [
-        { id: 'act:csv', label: 'Export filtered usage CSV', group: 'Export', icon: Download, run: () => { window.location.assign(exportURL('usage.csv', query)) } },
-        { id: 'act:json', label: 'Export filtered JSON report', group: 'Export', icon: Download, run: () => { window.location.assign(exportURL('report.json', query)) } },
+        { id: 'act:csv', label: tr('Export filtered usage CSV'), group: tr('Export'), icon: Download, run: () => { window.location.assign(exportURL('usage.csv', query)) } },
+        { id: 'act:json', label: tr('Export filtered JSON report'), group: tr('Export'), icon: Download, run: () => { window.location.assign(exportURL('report.json', query)) } },
       ]),
     ]
     const matching = [...navEntries, ...viewEntries, ...quickActions].filter((item) => !q || item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q))
@@ -292,23 +293,23 @@ export function Layout() {
   const activeFilters = Object.entries(filters).filter(([key, value]) => key !== 'from' && key !== 'to' && value).length
   const usesFilters = filteredRoutes.has(location.pathname)
 
-  const datePresets = ([['Today', 0], ['7 days', 7], ['14 days', 14], ['30 days', 30], ['90 days', 90], ['365 days', 365]] as const).map(([label, days]) => ({ label, from: calendarDay(days), to: calendarDay() }))
+  const datePresets = ([0, 7, 14, 30, 90, 365]).map((days) => ({ label: days ? trn(days, '{count} day', '{count} days') : tr('Today'), from: calendarDay(days), to: calendarDay() }))
   const activePreset = datePresets.find((preset) => preset.from === filters.from && preset.to === filters.to)
 
   return (
     <div className={collapsed ? 'app-shell sidebar-collapsed' : 'app-shell'}>
-      <a className="skip-link" href="#main-content">Skip to content</a>
-      {mobile && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobile(false)} />}
+      <a className="skip-link" href="#main-content">{tr('Skip to content')}</a>
+      {mobile && <button className="mobile-scrim" aria-label={tr('Close navigation')} onClick={() => setMobile(false)} />}
       <aside className={mobile ? 'sidebar mobile-open' : 'sidebar'} aria-label={t('navigation')}>
         <div className="brand">
           <BrandMark />
           <span className="brand-name">AgentBench</span>
-          <Button variant="ghost" size="sm" className="mobile-close" onClick={() => setMobile(false)} aria-label="Close navigation"><X size={18} /></Button>
+          <Button variant="ghost" size="sm" className="mobile-close" onClick={() => setMobile(false)} aria-label={tr('Close navigation')}><X size={18} /></Button>
         </div>
         <nav className="nav-scroll">
           {navGroups.map((group) => (
             <div className="nav-group" key={group.label}>
-              <div className="nav-label">{group.label}</div>
+              <div className="nav-label">{tr(group.label)}</div>
               {group.items.map((item) => {
                 const Icon = item.icon
                 return (
@@ -322,7 +323,7 @@ export function Layout() {
           ))}
           {['owner', 'admin'].includes(user.role) && (
             <div className="nav-group">
-              <div className="nav-label">System</div>
+              <div className="nav-label">{tr('System')}</div>
               <NavLink to="/admin" className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
                 <ShieldCheck size={17} />
                 <span>{t('admin')}</span>
@@ -331,36 +332,36 @@ export function Layout() {
           )}
         </nav>
         <div className="sidebar-footer">
-          <button className="collapse-button" onClick={toggleCollapsed} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-            <ChevronLeft size={16} /><span>Collapse</span>
+          <button className="collapse-button" onClick={toggleCollapsed} aria-label={collapsed ? tr('Expand sidebar') : tr('Collapse sidebar')}>
+            <ChevronLeft size={16} /><span>{tr('Collapse')}</span>
           </button>
         </div>
       </aside>
 
       <div className="main-shell">
-        {isDemo && <div className="demo-bar"><span>Demo with invented data. <span className="demo-hint">Changes last until you reload.</span></span><a href="/welcome#setup">Set up your own</a></div>}
+        {isDemo && <div className="demo-bar"><span>{tr('Demo with invented data.')} <span className="demo-hint">{tr('Changes last until you reload.')}</span></span><a href="/welcome#setup">{tr('Set up your own')}</a></div>}
         <header className="topbar">
-          <Button variant="ghost" size="sm" className="mobile-menu" onClick={() => setMobile(true)} aria-label="Open navigation"><Menu size={20} /></Button>
-          <button type="button" className="command-trigger" aria-label="Search or jump to" onClick={() => { setCommands(true); setSelectedCmd(0) }}>
-            <Search size={16} /><span>Search or jump to…</span><kbd>{/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'}</kbd>
+          <Button variant="ghost" size="sm" className="mobile-menu" onClick={() => setMobile(true)} aria-label={tr('Open navigation')}><Menu size={20} /></Button>
+          <button type="button" className="command-trigger" aria-label={tr('Search or jump to')} onClick={() => { setCommands(true); setSelectedCmd(0) }}>
+            <Search size={16} /><span>{tr('Search or jump to…')}</span><kbd>{/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
           <div className="topbar-right">
-            {!isDemo && <span className={`live-indicator sse-${sseState}`} title="New data appears as it is recorded. If the live stream drops, pages refresh every 30 seconds.">{sseState === 'live' ? 'Live' : sseState === 'reconnecting' ? 'Reconnecting' : 'Polling'}</span>}
+            {!isDemo && <span className={`live-indicator sse-${sseState}`} title={tr('New data appears as it is recorded. If the live stream drops, pages refresh every 30 seconds.')}>{sseState === 'live' ? tr('Live') : sseState === 'reconnecting' ? tr('Reconnecting') : tr('Polling')}</span>}
             {usesFilters && (
               <>
-                <select className="compact-select" aria-label="Date range" value={activePreset?.label ?? 'custom'} onChange={(event) => { const preset = datePresets.find((item) => item.label === event.target.value); if (preset) setFilters({ ...filters, from: preset.from, to: preset.to }); else setFilterOpen(true) }}>
+                <select className="compact-select" aria-label={tr('Date range')} value={activePreset?.label ?? 'custom'} onChange={(event) => { const preset = datePresets.find((item) => item.label === event.target.value); if (preset) setFilters({ ...filters, from: preset.from, to: preset.to }); else setFilterOpen(true) }}>
                   {datePresets.map((preset) => <option key={preset.label} value={preset.label}>{preset.label}</option>)}
-                  <option value="custom">Custom…</option>
+                  <option value="custom">{tr('Custom…')}</option>
                 </select>
-                <Button variant="secondary" size="sm" className="filter-button" onClick={() => setFilterOpen(!filterOpen)} aria-label="Filters" aria-expanded={filterOpen}>
-                  <SlidersHorizontal size={16} /><span>Filters</span>{activeFilters > 0 && <b>{activeFilters}</b>}
+                <Button variant="secondary" size="sm" className="filter-button" onClick={() => setFilterOpen(!filterOpen)} aria-label={tr('Filters')} aria-expanded={filterOpen}>
+                  <SlidersHorizontal size={16} /><span>{tr('Filters')}</span>{activeFilters > 0 && <b>{activeFilters}</b>}
                 </Button>
               </>
             )}
             <button type="button" className="icon-button" popoverTarget="notifications-popover" aria-label={t('notifications')}>
               <Bell size={18} />{unreadCount > 0 && <span className="notif-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>}
             </button>
-            <button type="button" className="avatar" popoverTarget="account-popover" aria-label="Account">{user.email.slice(0, 1).toUpperCase()}</button>
+            <button type="button" className="avatar" popoverTarget="account-popover" aria-label={tr('Account')}>{user.email.slice(0, 1).toUpperCase()}</button>
           </div>
         </header>
 
@@ -370,30 +371,30 @@ export function Layout() {
             {unreadCount > 0 && <Button variant="ghost" size="sm" onClick={() => markAllRead.mutate()}><CheckCheck size={14} />{t('markAllRead')}</Button>}
           </div>
           <div className="notif-list">
-            {!notifications?.items.length && <p className="empty-inline">No alerts yet. Budget, renewal and collector alerts appear here.</p>}
+            {!notifications?.items.length && <p className="empty-inline">{tr('No alerts yet. Budget, renewal and collector alerts appear here.')}</p>}
             {notifications?.items.slice(0, 8).map((item) => (
               <div key={item.id} className={item.read_at ? 'notif-item' : 'notif-item unread'}>
-                <div><Badge tone={item.severity === 'critical' ? 'bad' : item.severity === 'warning' ? 'warn' : 'info'}>{item.severity}</Badge><small>{formatDate(item.created_at)}</small></div>
-                <strong>{item.title}</strong>
-                <p>{item.message}</p>
-                {!item.read_at && <Button variant="ghost" size="sm" onClick={() => markRead.mutate(item.id)}>Mark read</Button>}
+                <div><Badge tone={item.severity === 'critical' ? 'bad' : item.severity === 'warning' ? 'warn' : 'info'}>{tr(item.severity)}</Badge><small>{formatDate(item.created_at)}</small></div>
+                <strong>{trServer(item.title)}</strong>
+                <p>{trServer(item.message)}</p>
+                {!item.read_at && <Button variant="ghost" size="sm" onClick={() => markRead.mutate(item.id)}>{tr('Mark read')}</Button>}
               </div>
             ))}
           </div>
-          <Link to="/settings?tab=notifications" className="popover-foot" onClick={closePopover}>All notifications</Link>
+          <Link to="/settings?tab=notifications" className="popover-foot" onClick={closePopover}>{tr('All notifications')}</Link>
         </div>
 
-        <div id="account-popover" popover="auto" className="popover account" aria-label="Account">
+        <div id="account-popover" popover="auto" className="popover account" aria-label={tr('Account')}>
           <div className="popover-head"><strong>{user.email}</strong></div>
           <label><span>{t('theme')}</span>
-            <select value={theme} onChange={(event) => setTheme(event.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+            <select value={theme} onChange={(event) => setTheme(event.target.value as Theme)}><option value="system">{tr('System')}</option><option value="light">{tr('Light')}</option><option value="dark">{tr('Dark')}</option></select>
           </label>
           <label><span>{t('language')}</span>
-            <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}><option value="en">English</option><option value="ro">Română</option></select>
+            <select value={locale} onChange={(event) => void setLocale(event.target.value as Locale)}><option value="en">English</option><option value="ro">Română</option></select>
           </label>
-          <Link to="/settings?tab=security" onClick={closePopover}><ShieldCheck size={16} />Security</Link>
+          <Link to="/settings?tab=security" onClick={closePopover}><ShieldCheck size={16} />{tr('Security')}</Link>
           <a href="/welcome"><Info size={16} />{t('welcome')}</a>
-          <button type="button" onClick={logout}><LogOut size={16} />{isDemo ? 'Leave the demo' : t('signOut')}</button>
+          <button type="button" onClick={logout}><LogOut size={16} />{isDemo ? tr('Leave the demo') : t('signOut')}</button>
         </div>
 
         {filterOpen && usesFilters && (
@@ -403,7 +404,7 @@ export function Layout() {
                 {savedViews?.items.map((view) => (
                   <span key={view.id} className="saved-view-chip">
                     <button type="button" onClick={() => applySavedView(view)}><Bookmark size={11} />{view.name}</button>
-                    <button type="button" aria-label={`Delete view ${view.name}`} onClick={() => removeView.mutate(view.id)}><Trash2 size={11} /></button>
+                    <button type="button" aria-label={tr('Delete view {name}', { name: view.name })} onClick={() => removeView.mutate(view.id)}><Trash2 size={11} /></button>
                   </span>
                 ))}
                 <form
@@ -416,23 +417,23 @@ export function Layout() {
                   <input
                     value={saveViewName}
                     onChange={(e) => setSaveViewName(e.target.value)}
-                    placeholder="Save view as…"
+                    placeholder={tr('Save view as…')}
                     maxLength={80}
-                    aria-label="Save current view name"
+                    aria-label={tr('Save current view name')}
                   />
-                  <Button type="submit" size="sm" variant="secondary" disabled={!saveViewName.trim() || saveView.isPending}>Save</Button>
+                  <Button type="submit" size="sm" variant="secondary" disabled={!saveViewName.trim() || saveView.isPending}>{tr('Save')}</Button>
                 </form>
               </div>
             </div>
             <div className="filter-grid">
-              <label>From<input type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label>
-              <label>To<input type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label>
-              <label>Provider<input value={filters.provider} placeholder="All providers" onChange={(e) => setFilters({ ...filters, provider: e.target.value })} /></label>
-              <label>Model<input value={filters.model} placeholder="All models" onChange={(e) => setFilters({ ...filters, model: e.target.value })} /></label>
+              <label>{tr('From')}<input type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label>
+              <label>{tr('To')}<input type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label>
+              <label>{tr('Provider')}<input value={filters.provider} placeholder={tr('All providers')} onChange={(e) => setFilters({ ...filters, provider: e.target.value })} /></label>
+              <label>{tr('Model')}<input value={filters.model} placeholder={tr('All models')} onChange={(e) => setFilters({ ...filters, model: e.target.value })} /></label>
               <label>
-                Harness
+                {tr('Harness')}
                 <select value={filters.harness} onChange={(e) => setFilters({ ...filters, harness: e.target.value })}>
-                  <option value="">All harnesses</option>
+                  <option value="">{tr('All harnesses')}</option>
                   <option value="opencode">OpenCode</option>
                   <option value="claude-code">Claude Code</option>
                   <option value="gemini-cli">Gemini CLI</option>
@@ -440,13 +441,13 @@ export function Layout() {
                 </select>
               </label>
               <label>
-                Project
+                {tr('Project')}
                 <select value={filters.project} onChange={(e) => setFilters({ ...filters, project: e.target.value })}>
-                  <option value="">All projects</option>
+                  <option value="">{tr('All projects')}</option>
                   {projects?.items.map((project) => <option key={project.id} value={project.id}>{project.alias}</option>)}
                 </select>
               </label>
-              <Button variant="ghost" onClick={() => setFilters(defaultFilters())}>Reset filters</Button>
+              <Button variant="ghost" onClick={() => setFilters(defaultFilters())}>{tr('Reset filters')}</Button>
             </div>
           </div>
         )}
@@ -457,7 +458,7 @@ export function Layout() {
         </footer>
       </div>
 
-      <nav className="mobile-bottom-nav" aria-label="Quick mobile navigation">
+      <nav className="mobile-bottom-nav" aria-label={tr('Quick mobile navigation')}>
         {[
           { path: '/', label: t('overviewShort'), icon: Gauge },
           { path: '/live', label: t('liveShort'), icon: Activity },
@@ -479,7 +480,7 @@ export function Layout() {
         </button>
       </nav>
 
-      <Dialog open={commands} onClose={() => setCommands(false)} title="Search">
+      <Dialog open={commands} onClose={() => setCommands(false)} title={tr('Search')}>
         <input
           ref={commandInput}
           className="command-input"
@@ -495,7 +496,7 @@ export function Layout() {
               setCommandQuery('')
             }
           }}
-          placeholder="Page, session, saved view or action"
+          placeholder={tr('Page, session, saved view or action')}
         />
         <div className="command-results">
           {commandItems.map((item, idx) => {
@@ -515,7 +516,7 @@ export function Layout() {
               </button>
             )
           })}
-          {!commandItems.length && <p className="muted-text notif-empty">No matching destinations or actions.</p>}
+          {!commandItems.length && <p className="muted-text notif-empty">{tr('No matching destinations or actions.')}</p>}
         </div>
       </Dialog>
     </div>

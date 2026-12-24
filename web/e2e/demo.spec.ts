@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import romanian from '../src/locales/ro'
 
 const pages = [
   ['/', 'Overview'], ['/live', 'Live activity'], ['/sessions', 'Sessions'], ['/resources', 'Resource monitoring'],
@@ -43,4 +44,69 @@ test('demo edits stay in the browser and other changes are refused', async ({ pa
   await page.getByRole('button', { name: 'Register', exact: true }).click()
   await expect(page.getByText(/demo/i).last()).toBeVisible()
   await expect(page.getByRole('row', { name: /^Mine/ })).toHaveCount(0)
+})
+
+const words = (text: string) => text.toLowerCase().match(/\p{L}{2,}/gu) ?? []
+const romanianWords = new Set([...Object.values(romanian.text), ...Object.values(romanian.plural).flat(), ...romanian.patterns.map(([, text]) => text)].flatMap(words))
+// Words that occur in the English interface and never in the Romanian one.
+const englishWords = new Set([...Object.keys(romanian.text), ...Object.keys(romanian.plural)].flatMap(words).filter((word) => !romanianWords.has(word)))
+// Sample data, addresses, table names and time zones stay as they are.
+const sampleData = /Atlas|mobile-app|build-server|my-project|collector$|-collector|example|CSV export|pagination|off-by-one|streaming|fixtures\/|Daily (tokens|errors)|Monthly spend|Team alerts|tests pass|acceptance checks|^team$|My AI coding|agent sessions|resource samples|share_links|\w+\/\w+|[A-Z]+_[A-Z]+|^\s*(log_|max_bytes|exporter|\[otel)/
+
+for (const part of [0, 1, 2]) {
+  test(`every demo page is in Romanian and fits a phone, part ${part + 1}`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('agentbench.locale', 'ro'))
+    await page.setViewportSize({ width: 390, height: 900 })
+    for (const [path] of pages.filter((_, index) => index % 3 === part)) {
+      await page.goto(`/demo${path === '/' ? '' : path}`)
+      await expect(page.getByText('Demo cu date inventate.')).toBeVisible()
+      await expect(page.locator('.loading-state')).toHaveCount(0)
+      const tabs = page.locator('main [role=tab]')
+      for (let index = 0; index < Math.max(1, await tabs.count()); index++) {
+        if (await tabs.count()) await tabs.nth(index).click()
+        await expect(page.locator('.loading-state')).toHaveCount(0)
+        const texts = await page.evaluate(() => {
+          const attributes = ['aria-label', 'title', 'placeholder', 'data-label', 'alt']
+          const elements = [...document.querySelectorAll('body *')]
+          return [document.title, ...elements.flatMap((element) => [
+            ...[...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent ?? ''),
+            ...attributes.map((name) => element.getAttribute(name) ?? ''),
+          ])]
+        })
+        const english = [...new Set(texts)].filter((text) => !sampleData.test(text) && words(text).some((word) => englishWords.has(word)))
+        expect(english, `English text on ${path}`).toEqual([])
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `overflow on ${path}`).toBeLessThanOrEqual(1)
+      }
+    }
+  })
+}
+
+test('a language change keeps the current page as it is', async ({ page }) => {
+  await page.goto('/demo/sessions')
+  await page.getByRole('textbox', { name: 'Search sessions' }).fill('atlas')
+  await page.getByRole('button', { name: 'Account', exact: true }).click()
+  await page.getByLabel('Language').selectOption('ro')
+  await expect(page.getByRole('heading', { name: 'Sesiuni', level: 1 })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Caută sesiuni' })).toHaveValue('atlas')
+  await page.goto('/demo')
+  await page.getByRole('button', { name: 'Cont', exact: true }).click()
+  await page.getByLabel('Limbă').selectOption('en')
+  await expect(page.getByRole('grid', { name: 'Daily token activity' })).toBeVisible()
+  await expect(page.getByText(/active days out of/)).toBeVisible()
+})
+
+test('the language can be changed before signing in and is remembered', async ({ page }) => {
+  await page.goto('/welcome')
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `overflow at ${width}`).toBeLessThanOrEqual(1)
+  }
+  await page.getByRole('button', { name: 'Română' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Agenții tăi lucrează. Află ce fac.')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ro')
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { name: 'Bine ai revenit' })).toBeVisible()
+  await page.getByRole('button', { name: 'English' }).click()
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+  await expect(page).toHaveTitle('Sign in · AgentBench')
 })

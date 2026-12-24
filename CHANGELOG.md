@@ -7,6 +7,7 @@ All notable changes are documented here in English.
 ### Added
 
 - Live telemetry from Codex CLI over OTLP HTTP/JSON: tokens, cache, turns, tools, failures and retries.
+- Complete Romanian interface, including errors and notes from the server. The language follows the browser, can be changed on public pages, and changes without losing what is on the page.
 - MIT License.
 - A systemd timer for a daily database backup. `deploy/backup.sh` reads the server's own configuration and verifies each dump.
 

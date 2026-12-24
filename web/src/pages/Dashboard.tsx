@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, RefreshCw, TrendingDown, TrendingUp, Zap } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api, jsonBody } from '../lib/api'
-import { calendarDay, formatBucket, formatMoneyMicros, formatMoneyMinor, formatNumber, percent } from '../lib/format'
+import { calendarDay, decimal, formatBucket, formatMoneyMicros, formatMoneyMinor, formatNumber, percent } from '../lib/format'
 import { useFilterQuery, useIsAdmin } from '../components/Layout'
 import { AnalyticsChart } from '../components/Chart'
 import { ActivityCalendar, HourlyPunchcardHeatmap } from '../components/Heatmap'
@@ -12,6 +12,7 @@ import { ForecastCard } from '../components/Forecast'
 import { ModelBars } from '../components/Recap'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { BudgetRule, DimensionItem, InsightsResponse, Overview, TokenPoint } from '../lib/types'
+import { tr, trCode, trn, trServer } from '../lib/translate'
 
 export function useOpenCodeCollect() {
   const client = useQueryClient()
@@ -27,9 +28,9 @@ function DeltaPill({ value, suffix = '%', invert = false }: { value: number | nu
   const good = invert ? !positive : positive
   const tone = Math.abs(value) < 0.05 ? 'neutral' : good ? 'good' : 'warn'
   return (
-    <span className={`delta-pill delta-${tone}`} title="Change vs previous equal-length period">
+    <span className={`delta-pill delta-${tone}`} title={tr('Change vs previous equal-length period')}>
       {positive ? <TrendingUp size={11} /> : value < 0 ? <TrendingDown size={11} /> : null}
-      {positive ? '+' : ''}{value.toFixed(1)}{suffix}
+      {positive ? '+' : ''}{decimal(value)}{suffix}
     </span>
   )
 }
@@ -74,14 +75,14 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader
-        title="Overview"
-        description="Activity across your agents, models and projects."
+        title={tr('Overview')}
+        description={tr('Activity across your agents, models and projects.')}
         actions={
           <>
             <ExportLinks />
             {isAdmin && (
               <Button onClick={() => collect.mutate()} disabled={collect.isPending}>
-                <RefreshCw size={16} className={collect.isPending ? 'spin' : ''} />{collect.isPending ? 'Collecting…' : 'Collect OpenCode'}
+                <RefreshCw size={16} className={collect.isPending ? 'spin' : ''} />{collect.isPending ? tr('Collecting…') : tr('Collect OpenCode')}
               </Button>
             )}
           </>
@@ -90,7 +91,7 @@ export function OverviewPage() {
 
       {collect.isSuccess && (
         <Notice tone="success">
-          Official OpenCode stats and {formatNumber(collect.data.sessions_observed)} session snapshots collected. No agent configuration was changed.
+          {trn(collect.data.sessions_observed, 'Official OpenCode stats and {count} session snapshot collected. No agent configuration was changed.', 'Official OpenCode stats and {count} session snapshots collected. No agent configuration was changed.', { count: formatNumber(collect.data.sessions_observed) })}
         </Notice>
       )}
       {collect.isError && <Notice>{collect.error.message}</Notice>}
@@ -103,87 +104,87 @@ export function OverviewPage() {
         <>
           <div className="metric-grid five">
             <MetricCard
-              label="Processed tokens"
+              label={tr('Processed tokens')}
               value={formatNumber(data.tokens.total_processed)}
               detail={
                 <span className="metric-detail-row">
-                  <span>{formatNumber(data.tokens.input)} in · {formatNumber(data.tokens.output)} out</span>
+                  <span>{tr('{input} in · {output} out', { input: formatNumber(data.tokens.input), output: formatNumber(data.tokens.output) })}</span>
                   <DeltaPill value={deltas?.total_tokens_pct} />
                 </span>
               }
               tone="accent"
             />
             <MetricCard
-              label="Cache read"
+              label={tr('Cache read')}
               value={formatNumber(data.tokens.cache_read)}
               detail={
                 <span className="metric-detail-row">
-                  <span>{cacheRatio != null ? `${percent(cacheRatio)} hit` : `${formatNumber(data.tokens.cache_write)} write`}</span>
+                  <span>{cacheRatio != null ? tr('{value} hit', { value: percent(cacheRatio) }) : tr('{value} write', { value: formatNumber(data.tokens.cache_write) })}</span>
                   <DeltaPill value={deltas?.cache_hit_pp} suffix="pp" />
                 </span>
               }
             />
             <MetricCard
-              label="Sessions observed"
+              label={tr('Sessions observed')}
               value={formatNumber(data.sessions)}
               detail={
                 <span className="metric-detail-row">
-                  <span>{formatNumber(data.active_sessions)} recently observed</span>
+                  <span>{tr('{count} recently observed', { count: formatNumber(data.active_sessions) })}</span>
                   <DeltaPill value={deltas?.sessions_pct} />
                 </span>
               }
             />
             <MetricCard
-              label="Harness-reported cost"
+              label={tr('Harness-reported cost')}
               value={formatMoneyMicros(data.harness_cost_micros, data.currency || 'USD')}
               detail={
                 <span className="metric-detail-row">
-                  <span>Not subscription billing</span>
+                  <span>{tr('Not subscription billing')}</span>
                   <DeltaPill value={deltas?.harness_cost_pct} invert />
                 </span>
               }
             />
             <MetricCard
-              label="Monthly subscriptions"
+              label={tr('Monthly subscriptions')}
               value={
                 data.monthly_subscription_currencies && data.monthly_subscription_currencies.length > 1
                   ? data.monthly_subscription_currencies.map((item) => formatMoneyMinor(item.monthly_minor, item.currency)).join(' + ')
                   : formatMoneyMinor(data.monthly_subscription_minor, data.currency || 'USD')
               }
-              detail={`${formatNumber(data.projects)} registered projects`}
+              detail={trn(data.projects, '{count} registered project', '{count} registered projects', { count: formatNumber(data.projects) })}
             />
           </div>
 
           {!hasData ? (
             <Card>
-              <EmptyState action={isAdmin ? <Button onClick={() => collect.mutate()}><Zap size={16} />Connect local OpenCode</Button> : <Link className="button button-primary button-md" to="/collectors"><Zap size={16} />Enroll a collector</Link>} />
+              <EmptyState action={isAdmin ? <Button onClick={() => collect.mutate()}><Zap size={16} />{tr('Connect local OpenCode')}</Button> : <Link className="button button-primary button-md" to="/collectors"><Zap size={16} />{tr('Enroll a collector')}</Link>} />
             </Card>
           ) : (
             <div className="dashboard-grid">
               <Card
                 className="span-2"
-                title="Tokens per day"
+                title={tr('Tokens per day')}
                 action={
                   <div className="card-header-actions">
                     <Tabs
-                      label="Chart display mode"
+                      label={tr('Chart display mode')}
                       value={chartMode}
                       onChange={(v) => setChartMode(v as 'bar' | 'line')}
-                      items={[{ value: 'bar', label: 'Bars' }, { value: 'line', label: 'Trend' }]}
+                      items={[{ value: 'bar', label: tr('Bars') }, { value: 'line', label: tr('Trend') }]}
                     />
-                    <Link to="/analytics/tokens" className="text-link">Detailed analytics <ArrowRight size={13} /></Link>
+                    <Link to="/analytics/tokens" className="text-link">{tr('Detailed analytics')} <ArrowRight size={13} /></Link>
                   </div>
                 }
               >
                 {series?.series.length ? (
                   <AnalyticsChart
-                    title="Daily processed tokens by category"
+                    title={tr('Daily processed tokens by category')}
                     labels={series.series.map((point) => formatBucket(point.bucket))}
                     series={[
-                      { name: 'Input', data: series.series.map((point) => point.input), stack: 'tokens', type: chartMode },
-                      { name: 'Output', data: series.series.map((point) => point.output), stack: 'tokens', type: chartMode },
-                      { name: 'Cache read', data: series.series.map((point) => point.cache_read), stack: 'tokens', type: chartMode },
-                      { name: 'Cache write', data: series.series.map((point) => point.cache_write), stack: 'tokens', type: chartMode },
+                      { name: tr('Input'), data: series.series.map((point) => point.input), stack: 'tokens', type: chartMode },
+                      { name: tr('Output'), data: series.series.map((point) => point.output), stack: 'tokens', type: chartMode },
+                      { name: tr('Cache read'), data: series.series.map((point) => point.cache_read), stack: 'tokens', type: chartMode },
+                      { name: tr('Cache write'), data: series.series.map((point) => point.cache_write), stack: 'tokens', type: chartMode },
                     ]}
                     valueFormatter={(value) => formatNumber(value)}
                   />
@@ -196,13 +197,13 @@ export function OverviewPage() {
 
               <Card
                 className="span-2"
-                title="Activity"
+                title={tr('Activity')}
                 action={
                   <Tabs
-                    label="Heatmap mode"
+                    label={tr('Heatmap mode')}
                     value={heatTab}
                     onChange={(v) => setHeatTab(v as 'calendar' | 'punchcard')}
-                    items={[{ value: 'calendar', label: 'Calendar' }, { value: 'punchcard', label: '7×24 hours' }]}
+                    items={[{ value: 'calendar', label: tr('Calendar') }, { value: 'punchcard', label: tr('7×24 hours') }]}
                   />
                 }
               >
@@ -214,13 +215,13 @@ export function OverviewPage() {
               </Card>
 
               <Card
-                title="Budgets"
-                action={<Link to="/budgets" className="text-link">Manage <ArrowRight size={13} /></Link>}
+                title={tr('Budgets')}
+                action={<Link to="/budgets" className="text-link">{tr('Manage')} <ArrowRight size={13} /></Link>}
               >
                 {!budgets?.items.length ? (
                   <div className="budget-mini-empty">
-                    <p className="muted-text">Set daily or monthly token, cost or error guardrails to receive automatic alerts.</p>
-                    <Link to="/budgets" className="button button-secondary button-sm">Create guardrail</Link>
+                    <p className="muted-text">{tr('Set daily or monthly token, cost or error guardrails to receive automatic alerts.')}</p>
+                    <Link to="/budgets" className="button button-secondary button-sm">{tr('Create guardrail')}</Link>
                   </div>
                 ) : (
                   <div className="budget-mini-list">
@@ -229,7 +230,7 @@ export function OverviewPage() {
                         <div className="budget-mini-top">
                           <span>{rule.name}</span>
                           <Badge tone={rule.status === 'exceeded' ? 'bad' : rule.status === 'warning' ? 'warn' : rule.status === 'paused' ? 'neutral' : 'good'}>
-                            {rule.percent_used.toFixed(0)}%
+                            {decimal(rule.percent_used, 0)}%
                           </Badge>
                         </div>
                         <div className="budget-track">
@@ -246,45 +247,45 @@ export function OverviewPage() {
                 )}
               </Card>
 
-              <Card title="Models" action={<Link to="/analytics/models" className="text-link">Compare <ArrowRight size={13} /></Link>}>
+              <Card title={tr('Models')} action={<Link to="/analytics/models" className="text-link">{tr('Compare')} <ArrowRight size={13} /></Link>}>
                 {models?.items.length
                   ? <ModelBars models={models.items.slice(0, 6).map((item) => ({ model: item.label, tokens: item.tokens.total_processed ?? 0 }))} total={data.tokens.total_processed ?? 0} />
-                  : <p className="muted-text">No model details in this range.</p>}
+                  : <p className="muted-text">{tr('No model details in this range.')}</p>}
               </Card>
 
-              <Card title="Worth a look">
+              <Card title={tr('Worth a look')}>
                 {insights?.highlights.length ? (
                   <div className="insights-list">
                     {insights.highlights.map((h) => (
                       <div key={h.id} className={`insight-pill insight-${h.tone}`}>
-                        <strong>{h.title}</strong>
-                        <p>{h.body}</p>
+                        <strong>{trServer(h.title)}</strong>
+                        <p>{trServer(h.body)}</p>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="muted-text">Insights appear automatically once sufficient usage events are observed.</p>
+                  <p className="muted-text">{tr('Insights appear automatically once sufficient usage events are observed.')}</p>
                 )}
                 {!!insights?.tools.length && (
                   <div className="tool-mini-list">
-                    <h3>Most used tools</h3>
+                    <h3>{tr('Most used tools')}</h3>
                     {insights.tools.slice(0, 4).map((tool) => (
                       <div key={tool.category} className="tool-mini-row">
-                        <span>{tool.category}</span>
-                        <span>{formatNumber(tool.calls)} calls{tool.errors > 0 ? ` · ${tool.errors} err` : ''}</span>
+                        <span>{trCode(tool.category)}</span>
+                        <span>{trn(tool.calls, '{count} call', '{count} calls', { count: formatNumber(tool.calls) })}{tool.errors > 0 && ` · ${trn(tool.errors, '{count} error', '{count} errors')}`}</span>
                       </div>
                     ))}
                   </div>
                 )}
               </Card>
 
-              <Card title="Right now">
+              <Card title={tr('Right now')}>
                 <dl className="detail-list">
-                  <div><dt>Active in the last 15 minutes</dt><dd>{data.active_sessions}</dd></div>
-                  <div><dt>Collectors online</dt><dd>{data.collectors_online}</dd></div>
-                  <div><dt>Registered projects</dt><dd>{data.projects}</dd></div>
+                  <div><dt>{tr('Active in the last 15 minutes')}</dt><dd>{data.active_sessions}</dd></div>
+                  <div><dt>{tr('Collectors online')}</dt><dd>{data.collectors_online}</dd></div>
+                  <div><dt>{tr('Registered projects')}</dt><dd>{data.projects}</dd></div>
                 </dl>
-                <p className="field-note">{data.coverage.message}</p>
+                <p className="field-note">{trServer(data.coverage.message)}</p>
               </Card>
             </div>
           )}

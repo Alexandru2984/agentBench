@@ -2,9 +2,10 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pause, Pencil, Play, Plus, ShieldAlert, Trash2 } from 'lucide-react'
 import { api, deleteRequest, jsonBody, patchBody } from '../lib/api'
-import { formatDate, formatMoneyMicros, formatNumber } from '../lib/format'
+import { decimal, formatDate, formatMoneyMicros, formatNumber } from '../lib/format'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Field, LoadingState, MetricCard, Notice, PageHeader } from '../components/ui'
 import type { BudgetRule } from '../lib/types'
+import { tr, trCode, trServer } from '../lib/translate'
 
 const metricLabels: Record<BudgetRule['metric'], string> = {
   daily_tokens: 'Daily processed tokens',
@@ -42,7 +43,7 @@ export function BudgetsPage() {
       setEditing(null)
       setFormError('')
     },
-    onError: (cause) => setFormError(cause instanceof Error ? cause.message : 'Unable to save guardrail'),
+    onError: (cause) => setFormError(cause instanceof Error ? cause.message : tr('Unable to save guardrail')),
   })
 
   const remove = useMutation({
@@ -85,12 +86,12 @@ export function BudgetsPage() {
     const selectedMetric = String(raw.metric) as BudgetRule['metric']
     const numeric = Number(raw.threshold)
     if (!Number.isFinite(numeric) || numeric <= 0) {
-      setFormError('Threshold must be a positive number.')
+      setFormError(tr('Threshold must be a positive number.'))
       return
     }
     const threshold = isCostMetric(selectedMetric) ? Math.round(numeric * 1_000_000) : Math.round(numeric)
     if (threshold <= 0) {
-      setFormError('Threshold is too small.')
+      setFormError(tr('Threshold is too small.'))
       return
     }
     save.mutate({
@@ -115,16 +116,16 @@ export function BudgetsPage() {
   return (
     <>
       <PageHeader
-        title="Budgets & alerts"
-        description="Track daily or monthly token, cost and error thresholds across harnesses and models. Alerts trigger at 80% (warning) and 100% (critical)."
-        actions={<Button onClick={openCreate}><Plus size={15} />New guardrail</Button>}
+        title={tr('Budgets & alerts')}
+        description={tr('Track daily or monthly token, cost and error thresholds across harnesses and models. Alerts trigger at 80% (warning) and 100% (critical).')}
+        actions={<Button onClick={openCreate}><Plus size={15} />{tr('New guardrail')}</Button>}
       />
 
       <div className="metric-grid">
-        <MetricCard label="Active guardrails" value={activeCount} detail={`${items.length} total configured`} tone="accent" />
-        <MetricCard label="Within limit" value={items.filter((r) => r.status === 'ok').length} detail="Below 80% threshold" />
-        <MetricCard label="Approaching limit" value={warningCount} detail="80%–99% of threshold" />
-        <MetricCard label="Exceeded" value={exceededCount} detail="Notification emitted" />
+        <MetricCard label={tr('Active guardrails')} value={activeCount} detail={tr('{count} configured in total', { count: items.length })} tone="accent" />
+        <MetricCard label={tr('Within limit')} value={items.filter((r) => r.status === 'ok').length} detail={tr('Below 80% threshold')} />
+        <MetricCard label={tr('Approaching limit')} value={warningCount} detail={tr('80%–99% of threshold')} />
+        <MetricCard label={tr('Exceeded')} value={exceededCount} detail={tr('Notification emitted')} />
       </div>
 
       {isLoading ? (
@@ -134,9 +135,9 @@ export function BudgetsPage() {
       ) : !items.length ? (
         <Card>
           <EmptyState
-            title="No budget guardrails yet"
-            body="Create a daily or monthly token, harness-cost or error guardrail to monitor spend and receive in-app or Resend alerts."
-            action={<Button onClick={openCreate}><ShieldAlert size={15} />Create first guardrail</Button>}
+            title={tr('No budget guardrails yet')}
+            body={tr('Create a daily or monthly token, harness-cost or error guardrail to monitor spend and receive in-app or Resend alerts.')}
+            action={<Button onClick={openCreate}><ShieldAlert size={15} />{tr('Create first guardrail')}</Button>}
           />
         </Card>
       ) : (
@@ -146,42 +147,42 @@ export function BudgetsPage() {
               <div className="quota-head">
                 <div>
                   <strong>{rule.name}</strong>
-                  <span>{metricLabels[rule.metric]}</span>
+                  <span>{tr(metricLabels[rule.metric])}</span>
                 </div>
                 <Badge tone={rule.status === 'exceeded' ? 'bad' : rule.status === 'warning' ? 'warn' : rule.status === 'paused' ? 'neutral' : 'good'}>
-                  {rule.status}
+                  {trCode(rule.status)}
                 </Badge>
               </div>
               <div className="quota-value">
-                {rule.percent_used.toFixed(1)}<small>% of limit</small>
+                {decimal(rule.percent_used)}<small>{tr('% of limit')}</small>
               </div>
-              <div className="budget-track" role="meter" aria-valuenow={Math.min(100, Math.round(rule.percent_used))} aria-valuemin={0} aria-valuemax={100} aria-label={`${rule.name} usage`}>
+              <div className="budget-track" role="meter" aria-valuenow={Math.min(100, Math.round(rule.percent_used))} aria-valuemin={0} aria-valuemax={100} aria-label={tr('{name} usage', { name: rule.name })}>
                 <span className={`budget-fill status-${rule.status}`} style={{ width: `${Math.min(100, rule.percent_used)}%` }} />
               </div>
               <div className="quota-meta">
                 <span>{formatRuleValue(rule.metric, rule.current_value)} / {formatRuleValue(rule.metric, rule.threshold)}</span>
-                <span>Since {formatDate(rule.period_start, false)}</span>
+                <span>{tr('Since {date}', { date: formatDate(rule.period_start, false) })}</span>
               </div>
               {(rule.harness || rule.provider || rule.model) && (
                 <div className="capability-tags">
-                  {rule.harness && <span>harness: {rule.harness}</span>}
-                  {rule.provider && <span>provider: {rule.provider}</span>}
-                  {rule.model && <span>model: {rule.model}</span>}
+                  {rule.harness && <span>{tr('harness')}: {rule.harness}</span>}
+                  {rule.provider && <span>{tr('provider')}: {rule.provider}</span>}
+                  {rule.model && <span>{tr('model')}: {rule.model}</span>}
                 </div>
               )}
               <div className="row-actions budget-actions">
-                <Button size="sm" variant="ghost" onClick={() => toggleRule(rule)} aria-label={rule.enabled ? `Pause ${rule.name}` : `Resume ${rule.name}`}>
+                <Button size="sm" variant="ghost" onClick={() => toggleRule(rule)} aria-label={tr(rule.enabled ? 'Pause {name}' : 'Resume {name}', { name: rule.name })}>
                   {rule.enabled ? <Pause size={14} /> : <Play size={14} />}
-                  {rule.enabled ? 'Pause' : 'Resume'}
+                  {rule.enabled ? tr('Pause') : tr('Resume')}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => openEdit(rule)} aria-label={`Edit ${rule.name}`}>
+                <Button size="sm" variant="ghost" onClick={() => openEdit(rule)} aria-label={tr('Edit {name}', { name: rule.name })}>
                   <Pencil size={14} />
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-label={`Delete ${rule.name}`}
-                  onClick={() => { if (window.confirm(`Delete guardrail "${rule.name}"?`)) remove.mutate(rule.id) }}
+                  aria-label={tr('Delete {name}', { name: rule.name })}
+                  onClick={() => { if (window.confirm(tr('Delete guardrail "{name}"?', { name: rule.name }))) remove.mutate(rule.id) }}
                 >
                   <Trash2 size={14} />
                 </Button>
@@ -191,23 +192,23 @@ export function BudgetsPage() {
         </div>
       )}
 
-      <Notice>{data?.note ?? 'Guardrails evaluate observed telemetry only; AgentBench never interrupts running agents or modifies provider billing.'}</Notice>
+      <Notice>{data?.note ? trServer(data.note) : tr('Guardrails evaluate observed telemetry only; AgentBench never interrupts running agents or modifies provider billing.')}</Notice>
 
-      <Dialog open={open} onClose={() => { setOpen(false); setEditing(null); setFormError('') }} title={editing ? 'Edit budget guardrail' : 'Create budget guardrail'}>
+      <Dialog open={open} onClose={() => { setOpen(false); setEditing(null); setFormError('') }} title={editing ? tr('Edit budget guardrail') : tr('Create budget guardrail')}>
         <form key={editing?.id ?? 'new'} className="form-grid" onSubmit={submit}>
-          <Field label="Guardrail name">
-            <input name="name" required maxLength={120} defaultValue={editing?.name ?? ''} placeholder="Daily Claude token budget" />
+          <Field label={tr('Guardrail name')}>
+            <input name="name" required maxLength={120} defaultValue={editing?.name ?? ''} placeholder={tr('Daily Claude token budget')} />
           </Field>
-          <Field label="Metric">
+          <Field label={tr('Metric')}>
             <select name="metric" value={metric} onChange={(e) => setMetric(e.target.value as BudgetRule['metric'])}>
               {Object.entries(metricLabels).map(([key, label]) => (
-                <option key={key} value={key}>{label}</option>
+                <option key={key} value={key}>{tr(label)}</option>
               ))}
             </select>
           </Field>
           <Field
-            label={isCostMetric(metric) ? 'Threshold (USD)' : metric === 'daily_errors' ? 'Threshold (error count)' : 'Threshold (tokens)'}
-            hint={isCostMetric(metric) ? 'Stored in exact micro-USD. Alerts fire at 80% and 100%.' : 'Alerts fire at 80% (warning) and 100% (critical).'}
+            label={isCostMetric(metric) ? tr('Threshold (USD)') : metric === 'daily_errors' ? tr('Threshold (error count)') : tr('Threshold (tokens)')}
+            hint={isCostMetric(metric) ? tr('Stored in exact micro-USD. Alerts fire at 80% and 100%.') : tr('Alerts fire at 80% (warning) and 100% (critical).')}
           >
             <input
               name="threshold"
@@ -220,24 +221,24 @@ export function BudgetsPage() {
             />
           </Field>
           <div className="form-row three">
-            <Field label="Harness (optional)">
+            <Field label={tr('Harness (optional)')}>
               <input name="harness" maxLength={80} defaultValue={editing?.harness ?? ''} placeholder="opencode" />
             </Field>
-            <Field label="Provider (optional)">
+            <Field label={tr('Provider (optional)')}>
               <input name="provider" maxLength={80} defaultValue={editing?.provider ?? ''} placeholder="anthropic" />
             </Field>
-            <Field label="Model (optional)">
+            <Field label={tr('Model (optional)')}>
               <input name="model" maxLength={160} defaultValue={editing?.model ?? ''} placeholder="claude-sonnet" />
             </Field>
           </div>
           <label className="check-field">
             <input type="checkbox" name="enabled" defaultChecked={editing?.enabled ?? true} />
-            Active guardrail
+            {tr('Active guardrail')}
           </label>
           {formError && <div className="form-error" role="alert">{formError}</div>}
           <div className="dialog-actions">
-            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save guardrail'}</Button>
+            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>{tr('Cancel')}</Button>
+            <Button type="submit" disabled={save.isPending}>{save.isPending ? tr('Saving…') : tr('Save guardrail')}</Button>
           </div>
         </form>
       </Dialog>

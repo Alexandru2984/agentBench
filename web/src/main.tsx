@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { api, isDemo, setCSRFToken, setTransport } from './lib/api'
-import { I18nProvider } from './lib/i18n'
+import { I18nProvider, startLocale, useI18n } from './lib/i18n'
 import { applyTheme, storedTheme, watchSystemTheme } from './lib/theme'
+import { tr } from './lib/translate'
 import type { User } from './lib/types'
 import { LoadingState } from './components/ui'
 import { LoginPage } from './pages/Auth'
@@ -57,18 +58,22 @@ const routeTitles: Record<string, string> = {
 
 function useRouteMeta(signedIn: boolean) {
   const { pathname } = useLocation()
+  const { locale } = useI18n()
   useEffect(() => {
     const title = pathname === '/' && !signedIn ? routeTitles['/welcome']! : routeTitles[pathname] ?? (pathname.startsWith('/sessions/') ? 'Session detail · AgentBench' : 'AgentBench: track what your AI coding agents use')
-    document.title = title
+    const [page, name] = title.split(' · ')
+    document.title = name ? `${tr(page!)} · ${name}` : tr(title)
     const robots = document.querySelector('meta[name="robots"]')
     if (robots) {
       robots.setAttribute('content', !isDemo && (pathname === '/welcome' || (pathname === '/' && !signedIn)) ? 'index, follow' : 'noindex, nofollow')
     }
-  }, [pathname, signedIn])
+  }, [pathname, signedIn, locale])
 }
 
 function Application() {
   const { pathname, search } = useLocation()
+  // Text is translated while rendering. Reading the language here renders every page again when it changes.
+  const { setLocale } = useI18n()
   const [user, setUser] = useState<User | null>(null)
   const [initializing, setInitializing] = useState(true)
   useRouteMeta(user !== null)
@@ -81,6 +86,8 @@ function Application() {
         const csrf = await api<{ csrf_token: string }>('/auth/csrf', { method: 'POST' })
         setCSRFToken(csrf.csrf_token)
         setUser(session.user)
+        // A new device follows the language saved in the account.
+        if (!isDemo && !localStorage.getItem('agentbench.locale') && session.user.locale === 'ro') void setLocale('ro')
       } catch {
         setUser(null)
       } finally {
@@ -109,6 +116,7 @@ function Application() {
 async function start() {
   applyTheme(storedTheme())
   watchSystemTheme()
+  await startLocale()
   if (isDemo) setTransport((await import('./demo/server')).createDemoServer())
   createRoot(root).render(
     <QueryClientProvider client={queryClient}>
