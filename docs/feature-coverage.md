@@ -1,6 +1,6 @@
 # Feature coverage matrix
 
-Updated 2026-12-24 for 0.3.0. “Verified” means a real HTTP/browser/integration workflow, not merely the presence of a route or table.
+Updated 2026-12-25 for 0.4.0. “Verified” means a real HTTP/browser/integration workflow, not merely the presence of a route or table.
 
 | Area | Status | Evidence / limitation |
 |---|---|---|
@@ -37,7 +37,7 @@ Updated 2026-12-24 for 0.3.0. “Verified” means a real HTTP/browser/integrati
 | Canonical imports/exports | Implemented and verified | Bounded imports, duplicate handling and CSV download |
 | Notifications/Resend alerts | Implemented and verified | Budget, spike, offline and renewal alerts; production email not sent |
 | Administration/settings/retention/deletion | Implemented and verified | E2E administration, locale/timezone, retention and scoped deletion tests |
-| English/Romanian themes/mobile | Implemented and verified | Locale/timezone controls, dark/light and mobile overflow checks |
+| English/Romanian themes/mobile | Implemented and verified | Every interface text and API error has a Romanian text; no English left on demo pages; dark/light and mobile overflow checks |
 | Accessibility/keyboard | Implemented and verified | Keyboard palette, accessible chart table and labeled controls; no formal WCAG audit |
 | Firefox/WebKit runtime | Insufficiently tested | Chromium is required and verified; other engines were not run |
 | Repeated-run statistical analysis | Implemented and verified | Wilson interval, median, spread and frontier with unit tests |

@@ -22,7 +22,7 @@
 
 ### [LOW] O-03: private vulnerability reporting is off on GitHub
 
-- **Status:** open. It is a repository setting. `SECURITY.md` covers both cases.
+- **Status:** closed on 2026-12-25. The setting is on.
 
 ## Findings fixed in the source
 
