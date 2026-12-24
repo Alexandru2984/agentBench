@@ -20,6 +20,7 @@ Updated 2026-12-24 for 0.3.0. “Verified” means a real HTTP/browser/integrati
 | OpenCode historical/incremental import | Implemented and verified | Official stats/API, restart idempotency and real current-day reconciliation |
 | Claude Code OTLP | Requires user configuration | Synthetic receiver tests; official exporter not enabled globally |
 | Gemini CLI OTLP | Requires user configuration | Synthetic receiver tests and prompt-free configuration documentation |
+| Codex CLI OTLP | Requires user configuration | Records exported by the real client against a synthetic model server |
 | Codex CLI JSONL | Implemented and verified | Official fixture parser; no Codex invocation |
 | OpenCode Go official quota | Requires user configuration | Official endpoint/parser implemented; needs explicit `Usage:Read` key in server environment |
 | Host CPU/memory/load/disk | Implemented and verified | Real Linux samples; macOS and Windows through a CI test on real runners |

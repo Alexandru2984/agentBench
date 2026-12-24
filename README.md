@@ -33,7 +33,7 @@ Unknown measurements remain unavailable. Zero is an observed zero. Missing price
 | OpenCode 2.5.x | Official `opencode stats --json` and read-only local HTTP API | Yes | Passive snapshots | Implemented |
 | Claude Code 2.1.x | Official OpenTelemetry over authenticated OTLP HTTP/JSON | New telemetry only | Yes, opt-in | Implemented receiver; user configuration required |
 | Gemini CLI 0.47.x | Official OpenTelemetry over authenticated OTLP HTTP/JSON | New telemetry only | Yes, opt-in | Implemented receiver; user configuration required |
-| Codex CLI 0.174.x | Official `codex exec --json` JSONL supplied by the user | Explicit exports | No | Manual import implemented |
+| Codex CLI 0.179.x | Official OpenTelemetry logs over HTTP/JSON, or `codex exec --json` JSONL | Explicit exports | Yes, after opt-in | Implemented |
 | Other harnesses | Canonical JSON/JSONL/CSV | Explicit exports | Collector API | Generic adapter, not claimed native support |
 
 No private account scraping, undocumented hosted APIs, credential extraction, TLS interception, subscription probing or automatic paid agent invocation. See [provider integrations](docs/provider-integrations.md) and [compliance](docs/compliance.md).
@@ -47,8 +47,8 @@ flowchart LR
   OC[OpenCode CLI/API] -->|allowlisted metadata| C[Go collector]
   CC[Claude Code] -->|OTLP HTTP/JSON| R[Authenticated receiver]
   GC[Gemini CLI] -->|OTLP HTTP/JSON| R
-  CX[Codex JSONL] -->|manual import| API[Go / Gin API]
-  C -->|HTTPS + scoped token| API
+  CX[Codex CLI] -->|OTLP HTTP/JSON or JSONL import| R
+  C -->|HTTPS + scoped token| API[Go / Gin API]
   R --> API
   API --> N[Validation · normalization · deduplication]
   N --> DB[(Dedicated PostgreSQL)]
@@ -192,13 +192,27 @@ Keep all prompt, response, reasoning, tool-detail, tool-content and raw-body log
 
 ## Codex CLI
 
-Run Codex yourself, only when you intend to consume its service, and save its documented JSONL:
+For live collection, add this to `~/.codex/config.toml`. The **Integrations** page fills in your address:
+
+```toml
+[otel]
+log_user_prompt = false
+log_sse_deltas = false
+exporter = { otlp-http = { endpoint = "https://your-host/api/v1/otlp/v1/logs", protocol = "json", headers = { Authorization = "Bearer YOUR_SCOPED_COLLECTOR_TOKEN" } } }
+
+[otel.tool_result]
+max_bytes = 0
+```
+
+Codex always adds command arguments to its tool events. AgentBench discards them on arrival, so send this stream only to a server you control.
+
+To import a single run instead, save its documented JSONL:
 
 ```bash
 codex exec --json "your task" > codex-run.jsonl
 ```
 
-Import that file as **Codex exec --json JSONL**. AgentBench never starts Codex. It reads only thread/turn identifiers, token usage, sanitized item categories, exit status and error codes. Agent messages, reasoning text, commands and file-change contents are ignored.
+Import that file as **Codex exec --json JSONL**. Do not import a run that was already exported live, or its tokens are counted twice. AgentBench never starts Codex. It reads only thread/turn identifiers, token usage, sanitized item categories, exit status and error codes. Agent messages, reasoning text, commands and file-change contents are ignored.
 
 Codex `input_tokens` includes `cached_input_tokens`; AgentBench subtracts cached input before computing total processed tokens. Reasoning remains included in output.
 
@@ -298,7 +312,7 @@ Read [security/threat model](docs/security.md) and [privacy/compliance](docs/com
 - Per-harness CPU, memory and I/O are Linux only. Windows has no load average.
 - Email verification and passkeys are not included.
 - The Romanian interface covers navigation and common actions; many page texts are still English.
-- Codex CLI has no live adapter, because its telemetry attributes are not documented.
+- Codex CLI does not export the full duration of a request, so only its time to first token is shown.
 - Email requires a dedicated Resend credential and explicit opt-in. No email is sent when unconfigured.
 - Benchmarks are manually initiated; repeated-run statistical analysis is descriptive and does not prove a universal model winner.
 - AgentBench does not claim universal legal compliance or provider-contract clearance. Users remain responsible for their provider terms and configured sources.

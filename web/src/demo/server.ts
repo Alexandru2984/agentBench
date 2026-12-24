@@ -243,7 +243,7 @@ export function createDemoServer(now = new Date()) {
       ['opencode', 'OpenCode', 'implemented', 'Official statistics and the read-only local API', true, 'Passive snapshots', false],
       ['claude-code', 'Claude Code', 'requires_user_configuration', 'Official OpenTelemetry over OTLP HTTP/JSON', false, true, true],
       ['gemini-cli', 'Gemini CLI', 'requires_user_configuration', 'Official OpenTelemetry over OTLP HTTP/JSON', false, true, true],
-      ['codex-cli', 'Codex CLI', 'manual_import_only', 'JSONL from codex exec --json, imported by you', true, false, true],
+      ['codex-cli', 'Codex CLI', 'requires_user_configuration', 'Official OpenTelemetry logs over OTLP HTTP/JSON, or an imported JSONL file', true, true, true],
     ].map(([id, name, status, mechanism, historical, live, configuration]) => ({ id, name, harness: name, status, mechanism, historical, live, configuration_required: configuration, metrics: ['tokens', 'cache', 'sessions', 'tools'], unavailable: ['prompts and responses, by design'] }) as Integration), verified_at: '2026-12-10', privacy: 'Prompts, responses, source code and credentials are never stored.', opencode_go_quota_configured: false }),
     '/imports': () => ({ items: [{ id: uuid(15, 1), source: 'codex-jsonl', status: 'completed', rows_accepted: 84, rows_rejected: 0, error_summary: '', created_at: ago(3), completed_at: ago(3) } satisfies ImportRecord] }),
     '/settings': (): Settings => ({ retention_resource_days: 7, retention_event_days: 90, retention_aggregate_days: 400, anonymize_projects: false, email_enabled: false, locale: 'en', timezone, email_configured: false, registration_enabled: false }),

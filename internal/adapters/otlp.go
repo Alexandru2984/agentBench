@@ -90,12 +90,12 @@ type OTLPResult struct {
 }
 
 var allowedStrings = map[string]bool{
-	"session.id": true, "session_id": true, "model": true, "model_name": true, "gen_ai.request.model": true, "gen_ai.response.model": true,
+	"session.id": true, "session_id": true, "conversation.id": true, "model": true, "model_name": true, "gen_ai.request.model": true, "gen_ai.response.model": true,
 	"provider": true, "gen_ai.system": true, "type": true, "token_type": true,
 	"error_class": true, "error_type": true, "status_code": true, "success": true,
-	"request_id": true, "event.name": true, "service.name": true,
+	"request_id": true, "event.name": true, "event.kind": true, "service.name": true,
 	// Tool names are only used to pick a category; see toolCategory.
-	"tool_name": true, "tool_name_safe": true, "function_name": true, "bash_command_class": true,
+	"tool_name": true, "tool_name_safe": true, "function_name": true, "bash_command_class": true, "tool_namespace": true,
 }
 
 var allowedNumbers = map[string]bool{
@@ -103,10 +103,16 @@ var allowedNumbers = map[string]bool{
 	"cache_write_tokens": true, "reasoning_tokens": true, "input_token_count": true, "output_token_count": true,
 	"cached_content_token_count": true, "thoughts_token_count": true, "tool_token_count": true, "duration_ms": true, "duration": true, "ttft_ms": true,
 	"attempt": true, "retry_count": true, "cost_micros": true, "cost_usd_micros": true, "status_code": true,
+	// Codex CLI. Its tool_token_count holds the total, so only Gemini reads that key.
+	"cached_token_count": true, "cache_write_token_count": true, "reasoning_token_count": true, "http.response.status_code": true,
 }
 
 // USD amounts are converted to integer micro-USD while they are read.
-var allowedUSD = map[string]bool{"cost": true, "cost_usd": true}
+var allowedUSD = map[string]bool{"cost": true, "cost_usd": true, "usage.estimated_usd": true}
+
+// errorPresent records that an exporter attached an error message. The message
+// itself can quote private content and is never read.
+const errorPresent = "error.present"
 
 const maxOTLPNumber = float64(1 << 60)
 
@@ -138,6 +144,10 @@ func attributes(attributes []otlpAttribute) (map[string]string, map[string]int64
 	numbers := make(map[string]int64)
 	safe := true
 	for _, attribute := range attributes {
+		if attribute.Key == "error.message" {
+			stringsOut[errorPresent] = "true"
+			continue
+		}
 		if allowedStrings[attribute.Key] {
 			if attribute.Value.StringValue != nil {
 				value := *attribute.Value.StringValue
@@ -179,6 +189,8 @@ var toolCategories = map[string]string{
 	"webfetch": "web", "websearch": "web", "web_fetch": "web", "google_web_search": "web",
 	"task": "subagent", "agent": "subagent", "todowrite": "planning", "write_todos": "planning", "exitplanmode": "planning",
 	"skill": "skill", "slashcommand": "skill",
+	"exec_command": "shell", "write_stdin": "shell", "shell": "shell", "shell_command": "shell", "local_shell": "shell",
+	"apply_patch": "edit", "view_image": "read", "web_search": "web", "update_plan": "planning", "spawn_agent": "subagent",
 }
 
 // toolCategory maps a tool name to a fixed vocabulary. Custom and MCP tool names
@@ -209,8 +221,11 @@ func providerName(values map[string]string, harness string) string {
 	if provider := first(values, "provider", "gen_ai.system"); provider != "" {
 		return provider
 	}
-	if harness == "claude-code" {
+	switch harness {
+	case "claude-code":
 		return "anthropic"
+	case "codex-cli":
+		return "openai"
 	}
 	return "google"
 }
@@ -264,7 +279,7 @@ func ParseOTLP(body []byte, now time.Time) (OTLPResult, error) {
 	return result, nil
 }
 
-var eventNamePattern = regexp.MustCompile(`^(claude_code|gemini_cli)\.[a-z_]{1,64}$`)
+var eventNamePattern = regexp.MustCompile(`^(claude_code|gemini_cli|codex)\.[a-z_]{1,64}$`)
 
 func serviceName(resource otlpResource) string {
 	for _, attribute := range resource.Attributes {
@@ -432,6 +447,10 @@ func processHistogramPoint(result *OTLPResult, name, harness string, attrs []otl
 func processLogRecord(result *OTLPResult, name, timestamp string, attrs []otlpAttribute, now time.Time) {
 	prefix, kind, found := strings.Cut(name, ".")
 	if !found {
+		return
+	}
+	if prefix == "codex" {
+		processCodexRecord(result, name, kind, timestamp, attrs, now)
 		return
 	}
 	switch kind {

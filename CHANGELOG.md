@@ -2,6 +2,12 @@
 
 All notable changes are documented here in English.
 
+## Unreleased
+
+### Added
+
+- Live telemetry from Codex CLI over OTLP HTTP/JSON: tokens, cache, turns, tools, failures and retries.
+
 ## 0.3.0 — 2026-12-24
 
 Deploy the server before the collectors: a 0.3.0 collector sends its UTC offset, which older servers reject. Migrations 006 to 010 run at startup.

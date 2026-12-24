@@ -20,7 +20,7 @@ const sources = [
   ['OpenCode', 'Official statistics and local API', 'Automatic, with history'],
   ['Claude Code', 'OpenTelemetry, OTLP over HTTP', 'Live, after you turn it on'],
   ['Gemini CLI', 'OpenTelemetry, OTLP over HTTP', 'Live, after you turn it on'],
-  ['Codex CLI', 'JSONL from codex exec --json', 'You import the file'],
+  ['Codex CLI', 'OpenTelemetry, or JSONL from codex exec --json', 'Live, after you turn it on'],
   ['Anything else', 'JSON, JSONL or CSV', 'Import or collector API'],
 ] as const
 
