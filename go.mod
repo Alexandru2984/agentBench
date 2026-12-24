@@ -8,6 +8,7 @@ require (
 	github.com/gin-gonic/gin v1.11.0
 	github.com/jackc/pgx/v5 v5.9.2
 	golang.org/x/crypto v0.60.0
+	rsc.io/qr v0.2.0
 )
 
 require (

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Alexandru2984/agentbench/internal/secretbox"
 )
 
 type Config struct {
@@ -25,6 +27,7 @@ type Config struct {
 	ResendAPIKey           string
 	EmailFrom              string
 	OpenCodeGoAPIKey       string
+	EncryptionKey          string
 	AllowedRepoRoots       []string
 	MaxDBConnections       int32
 	RequestTimeout         time.Duration
@@ -46,6 +49,7 @@ func Load() (Config, error) {
 		ResendAPIKey:           os.Getenv("AGENTBENCH_RESEND_API_KEY"),
 		EmailFrom:              os.Getenv("AGENTBENCH_EMAIL_FROM"),
 		OpenCodeGoAPIKey:       os.Getenv("AGENTBENCH_OPENCODE_GO_API_KEY"),
+		EncryptionKey:          strings.TrimSpace(os.Getenv("AGENTBENCH_ENCRYPTION_KEY")),
 		AllowedRepoRoots:       split(os.Getenv("AGENTBENCH_ALLOWED_REPO_ROOTS")),
 		MaxDBConnections:       32,
 		RequestTimeout:         10 * time.Second,
@@ -73,6 +77,9 @@ func Load() (Config, error) {
 		if days < 1 || days > 3650 {
 			return cfg, fmt.Errorf("invalid %s retention: %d days", name, days)
 		}
+	}
+	if _, err := secretbox.New(cfg.EncryptionKey); err != nil {
+		return cfg, fmt.Errorf("invalid AGENTBENCH_ENCRYPTION_KEY: %w", err)
 	}
 	return cfg, nil
 }

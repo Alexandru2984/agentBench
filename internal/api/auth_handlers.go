@@ -14,6 +14,7 @@ import (
 type credentialsInput struct {
 	Email    string `json:"email" binding:"required,email,max=320"`
 	Password string `json:"password" binding:"required,max=1024"`
+	Code     string `json:"code" binding:"max=64"`
 }
 
 func (s *Server) authStatus(c *gin.Context) {
@@ -48,7 +49,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 		respondError(c, http.StatusConflict, "bootstrap_closed", "Initial account creation is closed")
 		return
 	}
-	identity, token, err := s.auth.LoginWithMeta(c.Request.Context(), user.Email, input.Password, sanitizeUserAgent(c.GetHeader("User-Agent")), anonymizeIP(c.ClientIP()))
+	identity, token, err := s.auth.LoginWithMeta(c.Request.Context(), user.Email, input.Password, "", sanitizeUserAgent(c.GetHeader("User-Agent")), anonymizeIP(c.ClientIP()))
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "session_failed", "Account created; please sign in")
 		return
@@ -70,10 +71,22 @@ func (s *Server) login(c *gin.Context) {
 		respondError(c, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts for this account; try again later")
 		return
 	}
-	identity, token, err := s.auth.LoginWithMeta(c.Request.Context(), input.Email, input.Password, sanitizeUserAgent(c.GetHeader("User-Agent")), anonymizeIP(c.ClientIP()))
+	identity, token, err := s.auth.LoginWithMeta(c.Request.Context(), input.Email, input.Password, input.Code, sanitizeUserAgent(c.GetHeader("User-Agent")), anonymizeIP(c.ClientIP()))
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			respondError(c, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect")
+			return
+		}
+		if errors.Is(err, auth.ErrTwoFactorRequired) {
+			respondError(c, http.StatusUnauthorized, "two_factor_required", "Enter the code from your authenticator app")
+			return
+		}
+		if errors.Is(err, auth.ErrTwoFactorInvalid) {
+			respondError(c, http.StatusUnauthorized, "two_factor_invalid", "The code is incorrect, expired or already used")
+			return
+		}
+		if errors.Is(err, auth.ErrTwoFactorUnavailable) {
+			respondError(c, http.StatusServiceUnavailable, "two_factor_unavailable", "The server cannot verify codes right now; use a recovery code")
 			return
 		}
 		respondError(c, http.StatusInternalServerError, "login_failed", "Unable to sign in")

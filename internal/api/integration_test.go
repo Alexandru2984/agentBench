@@ -47,7 +47,7 @@ func setupAPI(t *testing.T) (*Server, *httptest.Server) {
 		logOutput = os.Stdout
 	}
 	logger := slog.New(slog.NewJSONHandler(logOutput, nil))
-	server := New(config.Config{Listen: "127.0.0.1:0", PublicURL: "http://example.test", CookieSecure: false, TrustedProxies: []string{"127.0.0.1"}}, database, logger, nil)
+	server := New(config.Config{Listen: "127.0.0.1:0", PublicURL: "http://example.test", CookieSecure: false, TrustedProxies: []string{"127.0.0.1"}, EncryptionKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}, database, logger, nil)
 	httpServer := httptest.NewServer(server)
 	t.Cleanup(func() { httpServer.Close(); server.Close(context.Background()); database.Close() })
 	return server, httpServer

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
+	"github.com/Alexandru2984/agentbench/internal/auth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -97,6 +99,26 @@ func (s *Server) listCollectors(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+// rotateCollector replaces a credential in place. History, host and name stay,
+// and the previous token stops working immediately.
+func (s *Server) rotateCollector(c *gin.Context) {
+	identity := currentIdentity(c)
+	if !isValidUUID(c.Param("id")) {
+		respondError(c, http.StatusNotFound, "not_found", "Active collector not found")
+		return
+	}
+	token, err := s.auth.RotateCollector(c.Request.Context(), identity.User.ID, c.Param("id"))
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		respondError(c, http.StatusNotFound, "not_found", "Active collector not found")
+		return
+	}
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "rotation_failed", "Unable to rotate the collector credential")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": c.Param("id"), "credential": token, "credential_notice": "The previous credential no longer works. This one is shown once.", "ingest_url": s.cfg.PublicURL + "/api/v1/ingest/events"})
 }
 
 func (s *Server) revokeCollector(c *gin.Context) {

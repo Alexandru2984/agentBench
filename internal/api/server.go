@@ -21,6 +21,7 @@ import (
 	"github.com/Alexandru2984/agentbench/internal/auth"
 	"github.com/Alexandru2984/agentbench/internal/config"
 	"github.com/Alexandru2984/agentbench/internal/notify"
+	"github.com/Alexandru2984/agentbench/internal/secretbox"
 	"github.com/Alexandru2984/agentbench/internal/store"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -48,6 +49,7 @@ type Server struct {
 	workerCtx context.Context
 	shutdown  context.CancelFunc
 	closeOnce sync.Once
+	secrets   *secretbox.Box
 	jobs      sync.WaitGroup
 	jobSlots  chan struct{}
 	handler   http.Handler
@@ -57,7 +59,12 @@ func New(cfg config.Config, database *store.Store, logger *slog.Logger, assets f
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	workerCtx, cancel := context.WithCancel(context.Background())
-	s := &Server{cfg: cfg, store: database, auth: auth.New(database.Pool, auth.RetentionDefaults{ResourceDays: cfg.RetentionResourceDays, EventDays: cfg.RetentionEventDays, AggregateDays: cfg.RetentionAggregateDays}), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel, jobSlots: make(chan struct{}, 16)}
+	// Config validation already rejected malformed keys; a nil box disables features.
+	secrets, err := secretbox.New(cfg.EncryptionKey)
+	if err != nil {
+		logger.Error("encryption key rejected; encrypted features are disabled", "error", err)
+	}
+	s := &Server{cfg: cfg, secrets: secrets, store: database, auth: auth.New(database.Pool, auth.RetentionDefaults{ResourceDays: cfg.RetentionResourceDays, EventDays: cfg.RetentionEventDays, AggregateDays: cfg.RetentionAggregateDays}, secrets), logger: logger, assets: assets, limiter: newRateLimiter(), ingest: make(chan ingestJob, 256), sse: newLiveBroker(), notifier: notify.New(database.Pool, cfg.ResendAPIKey, cfg.EmailFrom), workerCtx: workerCtx, shutdown: cancel, jobSlots: make(chan struct{}, 16)}
 	router.Use(s.requestMiddleware(), s.recoverPanics(), rejectMalformedQuery())
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		// Trusting nobody is the safe fallback for client address resolution.
@@ -129,6 +136,13 @@ func (s *Server) routes(router *gin.Engine) {
 	v1.POST("/auth/sessions/revoke-others", s.requireAuth(), s.requireSameOrigin(), s.requireCSRF(), s.revokeOtherAuthSessions)
 	v1.POST("/auth/csrf", s.requireAuth(), s.requireSameOrigin(), s.rotateCSRF)
 	v1.POST("/auth/password", s.requireAuth(), s.requireSameOrigin(), s.requireCSRF(), s.changePassword)
+	twoFactor := v1.Group("/auth/2fa")
+	twoFactor.Use(s.requireAuth(), s.requireSameOrigin(), s.requireCSRF())
+	twoFactor.GET("", s.twoFactorStatus)
+	twoFactor.POST("/setup", s.setupTwoFactor)
+	twoFactor.POST("/enable", s.enableTwoFactor)
+	twoFactor.POST("/disable", s.disableTwoFactor)
+	twoFactor.POST("/recovery-codes", s.regenerateRecoveryCodes)
 	v1.GET("/auth/security-events", s.requireAuth(), s.securityEvents)
 
 	private := v1.Group("")
@@ -160,6 +174,7 @@ func (s *Server) routes(router *gin.Engine) {
 	private.DELETE("/saved-views/:id", s.deleteSavedView)
 	private.GET("/collectors", s.listCollectors)
 	private.POST("/collectors", s.createCollector)
+	private.POST("/collectors/:id/rotate", s.rotateCollector)
 	private.DELETE("/collectors/:id", s.revokeCollector)
 	private.GET("/hosts", s.listHosts)
 	private.POST("/hosts", s.createHost)
@@ -197,6 +212,7 @@ func (s *Server) routes(router *gin.Engine) {
 	private.GET("/admin/users", s.requireAdmin(), s.listUsers)
 	private.POST("/admin/users", s.requireAdmin(), s.createUser)
 	private.PATCH("/admin/users/:id", s.requireAdmin(), s.updateUser)
+	private.POST("/admin/users/:id/reset-2fa", s.requireAdmin(), s.resetUserTwoFactor)
 
 	ingest := v1.Group("/ingest")
 	ingest.Use(s.requireCollector(), s.ingestRateLimit())

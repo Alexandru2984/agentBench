@@ -6,6 +6,7 @@ import { api, deleteRequest, jsonBody, patchBody, setCSRFToken } from '../lib/ap
 import { formatDate, setDisplayTimezone, timezoneOptions } from '../lib/format'
 import { useI18n } from '../lib/i18n'
 import { useApp } from '../components/Layout'
+import { TwoFactorCard } from '../components/TwoFactor'
 import { Badge, Button, Card, DataTable, Dialog, Field, MetricCard, Notice, PageHeader, Tabs } from '../components/ui'
 import type { AuthSessionInfo, User } from '../lib/types'
 
@@ -204,6 +205,7 @@ export function SettingsPage() {
               <Button type="submit">Change password & sign out</Button>
             </form>
           </Card>
+          <TwoFactorCard />
           <Card className="span-2" title="Security event history">
             <DataTable caption="Security events" headers={['Event', 'Detail', 'Time']}>
               {security?.items.map((item, index) => (
@@ -330,6 +332,7 @@ export function SettingsPage() {
 
 interface AdminUser extends User {
   active: boolean
+  two_factor: boolean
   created_at: string
 }
 
@@ -341,6 +344,10 @@ export function AdminPage() {
   const { data } = useQuery({ queryKey: ['admin-users'], queryFn: () => api<{ items: AdminUser[] }>('/admin/users') })
   const update = useMutation({
     mutationFn: ({ id, role, active }: { id: string; role: string; active: boolean }) => api(`/admin/users/${id}`, patchBody({ role, active })),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['admin-users'] }),
+  })
+  const resetTwoFactor = useMutation({
+    mutationFn: (id: string) => api(`/admin/users/${id}/reset-2fa`, jsonBody({})),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['admin-users'] }),
   })
   const createUser = useMutation({
@@ -372,7 +379,7 @@ export function AdminPage() {
         <MetricCard label="Secret display" value="Redacted" detail="Only one-time enrollment tokens" />
       </div>
       <Card title={<span><UserCog size={16} />User management</span>}>
-        <DataTable caption="Users" headers={['Email', 'Role', 'Status', 'Locale / timezone', 'Created', 'Actions']}>
+        <DataTable caption="Users" headers={['Email', 'Role', 'Status', 'Two-factor', 'Locale / timezone', 'Created', 'Actions']}>
           {data?.items.map((user) => (
             <tr key={user.id}>
               <td data-label="Email" className="table-primary">{user.email}</td>
@@ -392,12 +399,18 @@ export function AdminPage() {
                 )}
               </td>
               <td data-label="Status">{user.active ? 'Active' : 'Disabled'}</td>
+              <td data-label="Two-factor"><Badge tone={user.two_factor ? 'good' : 'neutral'}>{user.two_factor ? 'On' : 'Off'}</Badge></td>
               <td data-label="Locale / timezone">{user.locale} · {user.timezone}</td>
               <td data-label="Created">{formatDate(user.created_at)}</td>
               <td data-label="Actions">
                 {user.id !== current.id && user.role !== 'owner' && (isOwner || user.role === 'member') && (
                   <Button variant="secondary" size="sm" onClick={() => update.mutate({ id: user.id, role: user.role, active: !user.active })}>
                     {user.active ? 'Disable' : 'Enable'}
+                  </Button>
+                )}
+                {isOwner && user.id !== current.id && user.two_factor && (
+                  <Button variant="ghost" size="sm" onClick={() => { if (window.confirm(`Remove two-factor authentication from ${user.email}? Confirm their identity first.`)) resetTwoFactor.mutate(user.id) }}>
+                    Reset 2FA
                   </Button>
                 )}
               </td>

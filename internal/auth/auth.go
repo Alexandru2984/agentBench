@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Alexandru2984/agentbench/internal/secretbox"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/argon2"
 )
@@ -82,9 +84,16 @@ type RetentionDefaults struct {
 type Service struct {
 	db        *pgxpool.Pool
 	retention RetentionDefaults
+	secrets   *secretbox.Box
 }
 
-func New(db *pgxpool.Pool, retention RetentionDefaults) *Service {
+// querier is satisfied by both the pool and a transaction.
+type querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func New(db *pgxpool.Pool, retention RetentionDefaults, secrets *secretbox.Box) *Service {
 	if retention.ResourceDays <= 0 {
 		retention.ResourceDays = 7
 	}
@@ -94,7 +103,7 @@ func New(db *pgxpool.Pool, retention RetentionDefaults) *Service {
 	if retention.AggregateDays <= 0 {
 		retention.AggregateDays = 400
 	}
-	return &Service{db: db, retention: retention}
+	return &Service{db: db, retention: retention, secrets: secrets}
 }
 
 func (s *Service) createSettings(ctx context.Context, tx pgx.Tx, userID string) error {
@@ -171,10 +180,10 @@ func (s *Service) Bootstrap(ctx context.Context, email, password string) (User, 
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (Identity, string, error) {
-	return s.LoginWithMeta(ctx, email, password, "", "")
+	return s.LoginWithMeta(ctx, email, password, "", "", "")
 }
 
-func (s *Service) LoginWithMeta(ctx context.Context, email, password, userAgent, ipPrefix string) (Identity, string, error) {
+func (s *Service) LoginWithMeta(ctx context.Context, email, password, code, userAgent, ipPrefix string) (Identity, string, error) {
 	var user User
 	var hash string
 	var active bool
@@ -197,6 +206,12 @@ func (s *Service) LoginWithMeta(ctx context.Context, email, password, userAgent,
 	if !valid || !active {
 		_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'login_failed')`, user.ID)
 		return Identity{}, "", ErrInvalidCredentials
+	}
+	if err := s.VerifySecondFactor(ctx, user.ID, code); err != nil {
+		if errors.Is(err, ErrTwoFactorInvalid) {
+			_, _ = s.db.Exec(ctx, `INSERT INTO security_events(user_id,event_type) VALUES($1,'two_factor_failed')`, user.ID)
+		}
+		return Identity{}, "", err
 	}
 	return s.createSession(ctx, user, userAgent, ipPrefix)
 }
@@ -394,6 +409,24 @@ func (s *Service) AuthenticateCollector(ctx context.Context, token string) (Iden
 		return Identity{}, err
 	}
 	return identity, nil
+}
+
+// RotateCollector issues a new token for an active collector and invalidates the
+// old one in the same statement.
+func (s *Service) RotateCollector(ctx context.Context, userID, collectorID string) (string, error) {
+	token, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.Sum256([]byte(token))
+	result, err := s.db.Exec(ctx, `WITH rotated AS (UPDATE collectors SET token_hash=$3,token_prefix=$4 WHERE id=$1 AND user_id=$2 AND enabled AND revoked_at IS NULL RETURNING id,user_id) INSERT INTO security_events(user_id,event_type,detail) SELECT user_id,'collector_rotated',id::text FROM rotated`, collectorID, userID, hash[:], token[:8])
+	if err != nil {
+		return "", err
+	}
+	if result.RowsAffected() == 0 {
+		return "", ErrInvalidCredentials
+	}
+	return token, nil
 }
 
 func (s *Service) EnrollCollector(ctx context.Context, userID, hostID, name string) (string, string, error) {

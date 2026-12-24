@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Check, CloudDownload, Copy, FileJson, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { Activity, Check, CloudDownload, Copy, FileJson, KeyRound, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api, deleteRequest, jsonBody } from '../lib/api'
 import { formatDate, formatDuration, formatNumber, isRecentlyObserved, safeText } from '../lib/format'
+import { useCopy } from '../lib/hooks'
 import { useOpenCodeCollect } from './Dashboard'
 import { useFilterQuery, useIsAdmin } from '../components/Layout'
 import { Badge, Button, Card, DataTable, Dialog, EmptyState, ErrorState, Field, LoadingState, Notice, PageHeader } from '../components/ui'
@@ -17,15 +18,145 @@ export function LivePage() {
   return <><PageHeader eyebrow="LIVE / POLLING FALLBACK" title="Current activity" description="SSE invalidates fresh queries; a 30-second poll is the fallback. Recently observed is not confused with provider-confirmed running." /><div className="live-layout"><Card title={<span><Activity size={16} />Recently observed sessions</span>} action={<Badge tone={recent.length ? 'good' : 'neutral'}>{recent.length} recent</Badge>}>{isLoading ? <LoadingState /> : error ? <ErrorState error={error} /> : !recent.length ? <EmptyState title="No recent live activity" body="AgentBench does not fabricate active sessions when an adapter provides only historical or stale data." /> : <div className="live-session-list">{recent.map((session) => <Link to={`/sessions/${session.id}`} key={session.id}><div className="session-pulse" /><div><strong>{safeText(session.model)}</strong><span>{session.harness} · {safeText(session.project)}</span></div><div><strong>{formatNumber(session.tokens.total_processed)}</strong><span>processed tokens</span></div><div><strong>{formatDuration(session.duration_seconds)}</strong><span>elapsed</span></div><small>{formatDate(session.last_event_at)}</small></Link>)}</div>}</Card><Card title="Collector health"><div className="collector-health">{collectors?.items.map((collector) => <div key={collector.id}><span className={`status-dot ${collector.status}`} /><div><strong>{collector.name}</strong><small>{collector.host_name} · {collector.version || 'version unknown'}</small></div><Badge tone={collector.status === 'online' ? 'good' : 'warn'}>{collector.status}</Badge></div>)}{!collectors?.items.length && <p className="muted-text">No collectors enrolled. Local OpenCode import remains available.</p>}</div><Link to="/collectors" className="text-link">Manage collectors</Link></Card></div><Card title="Stale / historical sessions"><DataTable caption="Stale and historical sessions" headers={['Model', 'Harness', 'Project', 'Last observed', 'State']}>{idle.map((session) => <tr key={session.id}><td data-label="Model"><Link className="table-primary" to={`/sessions/${session.id}`}>{safeText(session.model)}</Link></td><td data-label="Harness">{session.harness}</td><td data-label="Project">{safeText(session.project)}</td><td data-label="Last observed">{formatDate(session.last_event_at)}</td><td data-label="State"><Badge>{session.status} · stale</Badge></td></tr>)}</DataTable></Card></>
 }
 
+const collectorEnv = (token: string) => `AGENTBENCH_SERVER=${location.origin}
+AGENTBENCH_COLLECTOR_TOKEN=${token}
+AGENTBENCH_SPOOL=/var/lib/agentbench-collector/spool`
+
+const collectorUnit = `[Unit]
+Description=AgentBench collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+EnvironmentFile=/etc/agentbench-collector.env
+ExecStart=/usr/local/bin/agentbench-collector
+StateDirectory=agentbench-collector
+ReadWritePaths=-/home/YOUR_USER/.local/share/opencode/log
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target`
+
+function Snippet({ title, text }: { title: string; text: string }) {
+  const [copied, copy] = useCopy()
+  return (
+    <figure className="snippet">
+      <figcaption><span>{title}</span><Button variant="ghost" size="sm" onClick={() => copy(text)}>{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? 'Copied' : 'Copy'}</Button></figcaption>
+      <pre>{text}</pre>
+    </figure>
+  )
+}
+
 export function CollectorsPage() {
-  const client = useQueryClient(); const [open, setOpen] = useState(false); const [credential, setCredential] = useState<{ token: string; url: string } | null>(null); const [copied, setCopied] = useState(false); const [hostID, setHostID] = useState('__new__')
-  const { data, isLoading } = useQuery({ queryKey: ['collectors'], queryFn: () => api<{ items: Collector[] }>('/collectors') })
+  const client = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [credential, setCredential] = useState<{ token: string; rotated: boolean } | null>(null)
+  const [hostID, setHostID] = useState('__new__')
+  const { data, isLoading, error } = useQuery({ queryKey: ['collectors'], queryFn: () => api<{ items: Collector[] }>('/collectors') })
   const { data: hosts } = useQuery({ queryKey: ['hosts'], queryFn: () => api<{ items: { id: string; name: string }[] }>('/hosts') })
-  const enroll = useMutation({ mutationFn: async ({ hostID, host, name }: { hostID: string; host: string; name: string }) => { const id = hostID === '__new__' ? (await api<{ id: string }>('/hosts', jsonBody({ name: host }))).id : hostID; return api<{ credential: string; ingest_url: string }>('/collectors', jsonBody({ host_id: id, name })) }, onSuccess: (result) => { setCredential({ token: result.credential, url: result.ingest_url }); setOpen(false); void client.invalidateQueries({ queryKey: ['collectors'] }) } })
-  const revoke = useMutation({ mutationFn: (id: string) => api(`/collectors/${id}`, deleteRequest), onSuccess: () => void client.invalidateQueries({ queryKey: ['collectors'] }) })
-  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const raw = Object.fromEntries(new FormData(event.currentTarget).entries()); enroll.mutate({ hostID, host: String(raw.host), name: String(raw.name) }) }
-  const config = credential ? `AGENTBENCH_SERVER=${location.origin}\nAGENTBENCH_COLLECTOR_TOKEN=${credential.token}\nAGENTBENCH_HOST_ALIAS=local` : ''
-  return <><PageHeader eyebrow="MULTI-HOST INGESTION" title="Collectors" description="Explicit enrollment, revocable ingestion-only credentials, bounded buffering and no remote shell capability." actions={<Button onClick={() => setOpen(true)}><Plus size={15} />Enroll collector</Button>} />{credential && <Card title="Save this credential now" className="credential-card"><Notice tone="success">The scoped token is shown once. It can ingest only for its enrolled owner and host; it cannot read analytics.</Notice><pre>{config}</pre><Button variant="secondary" onClick={() => { void navigator.clipboard.writeText(config); setCopied(true) }}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? 'Copied' : 'Copy environment configuration'}</Button><Button variant="ghost" onClick={() => setCredential(null)}>I have saved the credential</Button></Card>}<Card title="Registered collectors">{isLoading ? <LoadingState /> : !data?.items.length ? <EmptyState title="No collectors enrolled" body="Create an identity for this VPS or another machine. Installation is always manual; AgentBench never installs remote collectors automatically." /> : <DataTable caption="Collectors" headers={['Collector', 'Host', 'Version', 'Credential prefix', 'Last heartbeat', 'Status', 'Last error', 'Actions']}>{data.items.map((collector) => <tr key={collector.id}><td data-label="Collector" className="table-primary">{collector.name}</td><td data-label="Host">{collector.host_name}</td><td data-label="Version">{collector.version || '—'}</td><td data-label="Credential prefix" className="mono-cell">{collector.token_prefix}…</td><td data-label="Last heartbeat">{formatDate(collector.last_heartbeat_at)}</td><td data-label="Status"><Badge tone={collector.status === 'online' ? 'good' : collector.status === 'revoked' ? 'bad' : 'warn'}>{collector.status}</Badge></td><td data-label="Last error">{collector.last_error || '—'}</td><td data-label="Actions">{collector.status !== 'revoked' && <Button variant="ghost" size="sm" aria-label="Revoke collector" onClick={() => { if (window.confirm('Revoke this ingestion credential?')) revoke.mutate(collector.id) }}><Trash2 size={14} /></Button>}</td></tr>)}</DataTable>}</Card><div className="dashboard-grid"><Card title="Linux quick start"><ol className="steps-list"><li>Build or download the collector binary for your architecture.</li><li>Save the shown environment configuration in a root-only service environment file.</li><li>Run <code>agentbench-collector</code> as an unprivileged user.</li><li>Keep the server on HTTPS for remote hosts. Loopback HTTP is for local development only.</li></ol></Card><Card title="Security boundary"><Notice>Collectors send allowlisted telemetry only. The backend cannot issue arbitrary commands, request credentials or read dashboards through a collector token.</Notice><Notice>Buffer: 2,000 events maximum · batches: 100 · exponential backoff · heartbeat and graceful shutdown.</Notice></Card></div><Dialog open={open} onClose={() => setOpen(false)} title="Enroll collector"><form className="form-grid" onSubmit={submit}><Field label="Host"><select value={hostID} onChange={(event) => setHostID(event.target.value)}><option value="__new__">Create new host</option>{hosts?.items.map((host) => <option key={host.id} value={host.id}>{host.name}</option>)}</select></Field>{hostID === '__new__' && <Field label="New host alias"><input name="host" required maxLength={80} placeholder="Ubuntu laptop" /></Field>}<Field label="Collector name"><input name="name" required maxLength={80} placeholder="laptop-primary" /></Field>{enroll.isError && <div className="form-error">{enroll.error.message}</div>}<div className="dialog-actions"><Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit">Create scoped credential</Button></div></form></Dialog></>
+  const refresh = () => void client.invalidateQueries({ queryKey: ['collectors'] })
+  const enroll = useMutation({
+    mutationFn: async ({ host, name }: { host: string; name: string }) => {
+      const id = hostID === '__new__' ? (await api<{ id: string }>('/hosts', jsonBody({ name: host }))).id : hostID
+      return api<{ credential: string }>('/collectors', jsonBody({ host_id: id, name }))
+    },
+    onSuccess: (result) => { setCredential({ token: result.credential, rotated: false }); setOpen(false); refresh(); void client.invalidateQueries({ queryKey: ['hosts'] }) },
+  })
+  const rotate = useMutation({
+    mutationFn: (id: string) => api<{ credential: string }>(`/collectors/${id}/rotate`, jsonBody({})),
+    onSuccess: (result) => { setCredential({ token: result.credential, rotated: true }); refresh(); window.scrollTo({ top: 0 }) },
+  })
+  const revoke = useMutation({ mutationFn: (id: string) => api(`/collectors/${id}`, deleteRequest), onSuccess: refresh })
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const raw = Object.fromEntries(new FormData(event.currentTarget).entries())
+    enroll.mutate({ host: String(raw.host ?? ''), name: String(raw.name) })
+  }
+  const failure = rotate.error ?? revoke.error
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="MULTI-HOST INGESTION"
+        title="Collectors"
+        description="Explicit enrollment, revocable ingestion-only credentials, bounded buffering and no remote shell capability."
+        actions={<Button onClick={() => setOpen(true)}><Plus size={15} />Enroll collector</Button>}
+      />
+      {credential && (
+        <Card title="Save this credential now" className="credential-card">
+          <Notice tone="success">
+            {credential.rotated ? 'The previous credential no longer works. Update the collector and restart it; anything it queued is delivered afterwards. ' : ''}
+            This token is shown once. It can only send telemetry for its own host and cannot read analytics.
+          </Notice>
+          <Snippet title="/etc/agentbench-collector.env (mode 600)" text={collectorEnv(credential.token)} />
+          {!credential.rotated && <Snippet title="/etc/systemd/system/agentbench-collector.service" text={collectorUnit} />}
+          <Snippet title="Apply" text={credential.rotated ? 'sudo systemctl restart agentbench-collector' : 'sudo systemctl daemon-reload && sudo systemctl enable --now agentbench-collector'} />
+          <Button variant="secondary" onClick={() => setCredential(null)}>I have saved the credential</Button>
+        </Card>
+      )}
+      {failure && <Notice>{failure.message}</Notice>}
+      <Card title="Registered collectors">
+        {isLoading ? <LoadingState /> : error ? <ErrorState error={error} /> : !data?.items.length ? (
+          <EmptyState title="No collectors enrolled" body="Create an identity for this server or another machine. Installation is always manual; AgentBench never installs remote collectors automatically." />
+        ) : (
+          <DataTable caption="Collectors" headers={['Collector', 'Host', 'Version', 'Credential prefix', 'Last heartbeat', 'Status', 'Last error', 'Actions']}>
+            {data.items.map((collector) => (
+              <tr key={collector.id}>
+                <td data-label="Collector" className="table-primary">{collector.name}</td>
+                <td data-label="Host">{collector.host_name}</td>
+                <td data-label="Version">{collector.version || '—'}</td>
+                <td data-label="Credential prefix" className="mono-cell">{collector.token_prefix}…</td>
+                <td data-label="Last heartbeat">{formatDate(collector.last_heartbeat_at)}</td>
+                <td data-label="Status"><Badge tone={collector.status === 'online' ? 'good' : collector.status === 'revoked' ? 'bad' : 'warn'}>{collector.status}</Badge></td>
+                <td data-label="Last error">{collector.last_error || '—'}</td>
+                <td data-label="Actions">
+                  {collector.status !== 'revoked' && (
+                    <div className="row-actions">
+                      <Button variant="ghost" size="sm" aria-label={`Rotate credential for ${collector.name}`} title="Rotate credential" disabled={rotate.isPending} onClick={() => { if (window.confirm(`Replace the credential of ${collector.name}? The current one stops working immediately.`)) rotate.mutate(collector.id) }}><KeyRound size={14} /></Button>
+                      <Button variant="ghost" size="sm" aria-label="Revoke collector" title="Revoke collector" onClick={() => { if (window.confirm('Revoke this ingestion credential?')) revoke.mutate(collector.id) }}><Trash2 size={14} /></Button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </DataTable>
+        )}
+      </Card>
+      <div className="dashboard-grid">
+        <Card title="Linux quick start">
+          <ol className="steps-list">
+            <li>Build or download the collector binary for your architecture.</li>
+            <li>Enroll it here and save the shown environment file with mode 600.</li>
+            <li>Install the systemd unit and run it as the unprivileged user who owns the agent data.</li>
+            <li>Keep the server on HTTPS for remote hosts. Loopback HTTP is for local development only.</li>
+          </ol>
+        </Card>
+        <Card title="Security boundary">
+          <Notice>Collectors send allowlisted telemetry only. The backend cannot issue arbitrary commands, request credentials or read dashboards through a collector token.</Notice>
+          <Notice>Buffer: 2,000 events maximum · batches: 100 · exponential backoff · heartbeat and graceful shutdown.</Notice>
+        </Card>
+      </div>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Enroll collector">
+        <form className="form-grid" onSubmit={submit}>
+          <Field label="Host">
+            <select value={hostID} onChange={(event) => setHostID(event.target.value)}>
+              <option value="__new__">Create new host</option>
+              {hosts?.items.map((host) => <option key={host.id} value={host.id}>{host.name}</option>)}
+            </select>
+          </Field>
+          {hostID === '__new__' && <Field label="New host alias"><input name="host" required maxLength={80} placeholder="Ubuntu laptop" /></Field>}
+          <Field label="Collector name"><input name="name" required maxLength={80} placeholder="laptop-primary" /></Field>
+          {enroll.isError && <div className="form-error" role="alert">{enroll.error.message}</div>}
+          <div className="dialog-actions"><Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" disabled={enroll.isPending}>Create scoped credential</Button></div>
+        </form>
+      </Dialog>
+    </>
+  )
 }
 
 export function IntegrationsPage() {

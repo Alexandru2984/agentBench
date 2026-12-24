@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, BarChart3, Check, EyeOff, FlaskConical, Gauge, LockKeyhole, ShieldAlert, ShieldCheck, X } from 'lucide-react'
-import { api, jsonBody, setCSRFToken } from '../lib/api'
+import { ApiError, api, jsonBody, setCSRFToken } from '../lib/api'
 import { useI18n } from '../lib/i18n'
 import type { User } from '../lib/types'
 import { Button, Field, LoadingState, Notice } from '../components/ui'
@@ -15,6 +15,8 @@ interface AuthResponse {
 export function LoginPage({ user, setUser }: { user: User | null; setUser: (user: User | null) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [needsCode, setNeedsCode] = useState(false)
+  const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [recovery, setRecovery] = useState(false)
@@ -30,11 +32,16 @@ export function LoginPage({ user, setUser }: { user: User | null; setUser: (user
     setError('')
     try {
       const path = status?.bootstrap_required ? '/auth/bootstrap' : '/auth/login'
-      const response = await api<AuthResponse>(path, jsonBody({ email, password }))
+      const response = await api<AuthResponse>(path, jsonBody(needsCode ? { email, password, code } : { email, password }))
       setCSRFToken(response.csrf_token)
       setUser(response.user)
       navigate('/')
     } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'two_factor_required' && !needsCode) {
+        setNeedsCode(true)
+        return
+      }
+      setCode('')
       setError(cause instanceof Error ? cause.message : 'Unable to sign in')
     } finally {
       setBusy(false)
@@ -74,6 +81,11 @@ export function LoginPage({ user, setUser }: { user: User | null; setUser: (user
               <Field label="Password" hint={status?.bootstrap_required ? 'At least 12 characters. Use a unique password.' : undefined}>
                 <input autoComplete={status?.bootstrap_required ? 'new-password' : 'current-password'} minLength={status?.bootstrap_required ? 12 : undefined} type="password" required value={password} onChange={(e) => setPassword(e.target.value)} />
               </Field>
+              {needsCode && (
+                <Field label="Two-factor code" hint="From your authenticator app, or one of your recovery codes.">
+                  <input autoComplete="one-time-code" required autoFocus value={code} onChange={(e) => setCode(e.target.value)} />
+                </Field>
+              )}
               {error && <div className="form-error" role="alert">{error}</div>}
               <Button className="w-full" disabled={busy} type="submit">
                 {busy ? 'Please wait…' : status?.bootstrap_required ? 'Create owner account' : t('signIn')}

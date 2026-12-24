@@ -275,7 +275,7 @@ func (s *Server) deleteEverything(c *gin.Context, identity auth.Identity, passwo
 }
 
 func (s *Server) listUsers(c *gin.Context) {
-	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT id,email,role,active,locale,timezone,created_at FROM users ORDER BY created_at`)
+	rows, err := s.store.Pool.Query(c.Request.Context(), `SELECT u.id,u.email,u.role,u.active,u.locale,u.timezone,u.created_at,t.enabled_at IS NOT NULL FROM users u LEFT JOIN user_totp t ON t.user_id=u.id ORDER BY u.created_at`)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "database_error", "Unable to load users")
 		return
@@ -284,10 +284,10 @@ func (s *Server) listUsers(c *gin.Context) {
 	items := []gin.H{}
 	for rows.Next() {
 		var id, email, role, locale, timezone string
-		var active bool
+		var active, twoFactor bool
 		var created time.Time
-		if err := rows.Scan(&id, &email, &role, &active, &locale, &timezone, &created); err == nil {
-			items = append(items, gin.H{"id": id, "email": email, "role": role, "active": active, "locale": locale, "timezone": timezone, "created_at": created})
+		if err := rows.Scan(&id, &email, &role, &active, &locale, &timezone, &created, &twoFactor); err == nil {
+			items = append(items, gin.H{"id": id, "email": email, "role": role, "active": active, "locale": locale, "timezone": timezone, "created_at": created, "two_factor": twoFactor})
 		}
 	}
 	if s.rowsFailed(c, rows) {

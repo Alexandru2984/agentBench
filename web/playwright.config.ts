@@ -11,6 +11,7 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:18122',
     headless: true,
+    actionTimeout: 15000,
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
     viewport: { width: 1440, height: 1000 },
     trace: 'retain-on-failure',
@@ -31,6 +32,8 @@ export default defineConfig({
       AGENTBENCH_PUBLIC_URL: 'http://127.0.0.1:18122',
       AGENTBENCH_BOOTSTRAP_EMAIL: 'owner@example.test',
       AGENTBENCH_BOOTSTRAP_PASSWORD: 'synthetic-e2e-password',
+      // Synthetic key for the ephemeral test database only.
+      AGENTBENCH_ENCRYPTION_KEY: Buffer.from('synthetic-e2e-encryption-key-32b').toString('base64'),
       AGENTBENCH_RETENTION_RESOURCE_DAYS: '7',
       AGENTBENCH_RETENTION_EVENT_DAYS: '90',
       AGENTBENCH_RETENTION_AGGREGATE_DAYS: '400',
