@@ -79,7 +79,7 @@ test('authenticated observability and management workflows', async ({ page }) =>
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('link', { name: 'Overview', exact: true }).evaluate((element) => element.click())
+  await page.getByRole('navigation', { name: 'Quick mobile navigation' }).getByText('Overview', { exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
 
