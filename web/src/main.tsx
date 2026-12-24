@@ -86,8 +86,6 @@ function Application() {
         const csrf = await api<{ csrf_token: string }>('/auth/csrf', { method: 'POST' })
         setCSRFToken(csrf.csrf_token)
         setUser(session.user)
-        // A new device follows the language saved in the account.
-        if (!isDemo && !localStorage.getItem('agentbench.locale') && session.user.locale === 'ro') void setLocale('ro')
       } catch {
         setUser(null)
       } finally {
@@ -96,6 +94,10 @@ function Application() {
     })()
     return () => window.removeEventListener('agentbench:unauthorized', unauthorized)
   }, [])
+  // A new device follows the language saved in the account.
+  useEffect(() => {
+    if (user?.locale === 'ro' && !localStorage.getItem('agentbench.locale')) void setLocale('ro')
+  }, [user])
   const loading = <div className="app-loading"><LoadingState /></div>
   const home = pathname === '/'
   return (
