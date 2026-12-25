@@ -23,7 +23,8 @@ func TestBudgetsInsightsAnnotationsSavedViewsAndSessions(t *testing.T) {
 
 	now := time.Now().UTC()
 	events := []map[string]any{
-		{"observed_at": now.Add(-10 * time.Minute), "source": "claude-code-otel-logs", "source_version": "1", "collection_method": "otlp_log", "external_event_id": "e1", "external_session_id": "s-curr", "harness": "claude-code", "provider": "anthropic", "model": "claude-sonnet", "input_tokens": 2000, "output_tokens": 500, "cache_read_tokens": 3000, "request_count": 1, "tool_category": "bash", "tool_duration_ms": 120, "error_category": "rate_limit", "data_quality": "measured"},
+		// Not earlier than now: the daily budget below only counts today.
+		{"observed_at": now, "source": "claude-code-otel-logs", "source_version": "1", "collection_method": "otlp_log", "external_event_id": "e1", "external_session_id": "s-curr", "harness": "claude-code", "provider": "anthropic", "model": "claude-sonnet", "input_tokens": 2000, "output_tokens": 500, "cache_read_tokens": 3000, "request_count": 1, "tool_category": "bash", "tool_duration_ms": 120, "error_category": "rate_limit", "data_quality": "measured"},
 		{"observed_at": now.Add(-40 * 24 * time.Hour), "source": "claude-code-otel-logs", "source_version": "1", "collection_method": "otlp_log", "external_event_id": "e-prev", "external_session_id": "s-prev", "harness": "claude-code", "provider": "anthropic", "model": "claude-sonnet", "input_tokens": 1000, "output_tokens": 250, "cache_read_tokens": 1500, "request_count": 1, "data_quality": "measured"},
 	}
 	req, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/api/v1/ingest/events", strings.NewReader(mustJSON(t, map[string]any{"events": events})))

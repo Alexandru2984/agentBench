@@ -260,7 +260,8 @@ func TestOpenCodeSourcePrecedenceAndOTLP(t *testing.T) {
 	}
 	decodeResponse(t, response, &collector)
 
-	day := time.Now().UTC()
+	// Noon keeps the session and the stats on one calendar day, whatever the hour and zone of the run.
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-12 * time.Hour)
 	stats := fmt.Sprintf(`{"range":{"from":%d,"to":%d},"sessions":1,"subagents":0,"prompts":1,"steps":2,"tokens":{"input":100,"output":50,"reasoning":20,"cache":{"read":500,"write":25}},"cost":0,"tools":{"mode":"all","totals":{"calls":2,"succeeded":2,"failed":0,"unfinished":0},"usage":[]},"activeDays":1,"streak":1,"activity":[],"models":[{"model":{"id":"synthetic-model","providerID":"synthetic-provider"},"steps":2,"tokens":{"input":100,"output":50,"reasoning":20,"cache":{"read":500,"write":25}},"cost":0}]}`, day.UnixMilli(), day.Add(time.Hour).UnixMilli())
 	request, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/api/v1/ingest/opencode/stats", strings.NewReader(stats))
 	request.Header.Set("Authorization", "Bearer "+collector.Credential)
