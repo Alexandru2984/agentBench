@@ -50,7 +50,7 @@ jobs:
       - run: go test -p=2 -race -coverprofile=coverage.out ./...
       - run: go tool cover -func=coverage.out | tail -1
       - run: go build -trimpath ./cmd/agentbench ./cmd/agentbench-collector
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -113,6 +113,16 @@ jobs:
           name: playwright-results
           path: web/test-results/
           retention-days: 7
+  collector-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -v ./cmd/agentbench-collector ./internal/adapters
   codeql:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest

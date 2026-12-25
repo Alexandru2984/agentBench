@@ -49,7 +49,7 @@ npm run test:e2e
 
 ## CI
 
-GitHub Actions starts isolated PostgreSQL 18 and runs `go vet`, `go test -race ./...`, backend/collector builds and govulncheck. Frontend CI runs `npm ci`, TypeScript, Vitest, build and production dependency audit. Collector CI cross-compiles Linux/Windows/macOS targets and generates SHA-256 checksums. The collector tests, including one that samples the real host, also run on macOS and Windows runners. They are a separate workflow that runs when the collector, the adapters or the Go modules change. CodeQL analyzes the Go and TypeScript code.
+GitHub Actions starts isolated PostgreSQL 18 and runs `go vet`, `go test -race ./...`, backend/collector builds and govulncheck. Frontend CI runs `npm ci`, TypeScript, Vitest, build and production dependency audit. Collector CI cross-compiles Linux/Windows/macOS targets and generates SHA-256 checksums. The collector tests, including one that samples the real host, also run on a Windows runner. macOS is compiled but not tested in CI, because GitHub often has no free macOS runner; run `go test ./cmd/agentbench-collector ./internal/adapters` on a Mac after changing the collector. CodeQL analyzes the Go and TypeScript code.
 
 ## Security regression policy
 
