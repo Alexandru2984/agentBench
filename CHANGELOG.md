@@ -2,6 +2,12 @@
 
 All notable changes are documented here in English.
 
+## Unreleased
+
+### Fixed
+
+- Page addresses with a slash at the end, such as `/demo/`, open the page instead of returning 404.
+
 ## 0.4.0 — 2026-12-25
 
 ### Added
