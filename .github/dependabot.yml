@@ -3,12 +3,19 @@ updates:
   - package-ecosystem: gomod
     directory: /
     schedule: { interval: weekly }
-    open-pull-requests-limit: 3
+    groups:
+      go: { patterns: ['*'] }
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
-    open-pull-requests-limit: 3
+    groups:
+      npm: { patterns: ['*'] }
+    # Major versions need changes by hand. Security updates are not affected.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
-    open-pull-requests-limit: 3
+    groups:
+      actions: { patterns: ['*'] }
