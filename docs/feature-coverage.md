@@ -23,7 +23,7 @@ Updated 2026-12-25 for 0.4.0. “Verified” means a real HTTP/browser/integrati
 | Codex CLI OTLP | Requires user configuration | Records exported by the real client against a synthetic model server |
 | Codex CLI JSONL | Implemented and verified | Official fixture parser; no Codex invocation |
 | OpenCode Go official quota | Requires user configuration | Official endpoint/parser implemented; needs explicit `Usage:Read` key in server environment |
-| Host CPU/memory/load/disk | Implemented and verified | Real Linux samples; macOS and Windows through a CI test on real runners |
+| Host CPU/memory/load/disk | Implemented and verified | Real Linux samples; Windows in CI; macOS last tested on a real runner on 2026-12-25 |
 | Harness logical and host block I/O | Implemented and verified | Real cumulative values and per-sample/daily deltas; not NAND wear |
 | Precise per-session resource attribution | Blocked by shared-process architecture | Shared OpenCode service is reported at harness level only |
 | Physical SSD NAND wear | Not implemented | procfs/block counters cannot establish physical endurance |
@@ -43,7 +43,7 @@ Updated 2026-12-25 for 0.4.0. “Verified” means a real HTTP/browser/integrati
 | Repeated-run statistical analysis | Implemented and verified | Wilson interval, median, spread and frontier with unit tests |
 | Full plan-history editor/invitations | Not implemented | Current plan CRUD and owner/admin status only |
 | Advanced quality-history dashboard | Partially implemented | Quality summaries are imported; richer historical analytics remain |
-| Non-Linux collector runtime | Partially implemented | Host figures and spool are tested on macOS and Windows; per-harness figures are Linux only |
+| Non-Linux collector runtime | Partially implemented | Host figures and spool are tested on Windows in CI, and on macOS last on 2026-12-25; per-harness figures are Linux only |
 | Backup/restore | Implemented but restore not performed | Production `pg_dump` and manifest verified; destructive restore intentionally not run |
 
 Provider-restricted or undocumented collection is not treated as an implementation target. Unsupported metrics remain unavailable rather than fabricated.
