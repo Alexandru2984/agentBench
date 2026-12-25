@@ -13,12 +13,12 @@
 
 - **Evidence:** the live site sends no HSTS, COOP or CORP header, its request IDs end in the literal `-000000` described in F-07 of the previous audit, `/api/v1/budgets` returns 404, and `bin/agentbench` contains none of the 0.2.0 table names. The database has migrations 001 to 005.
 - **Impact:** F-01 to F-08 of the previous audit (validation bypass, administrator-to-owner escalation, activity leak between tenants and others) are fixed in the source and still open on the live site.
-- **Status:** open. Deployment needs the owner's approval; see *Deployment* below.
+- **Status:** closed on 2026-12-25. Production runs 0.4.0 with migrations 001 to 010. The live site sends HSTS, COOP and CORP, request IDs are random, and `/api/v1/budgets` asks for authentication.
 
 ### [MEDIUM] O-02: no scheduled backup
 
 - **Evidence:** no timer or cron entry runs `deploy/backup.sh`; the newest dump is from 2026-12-10.
-- **Status:** open. Documented in `docs/deployment.md`.
+- **Status:** closed on 2026-12-25. `agentbench-backup.timer` runs every night, and the first dump was written and read back. Dumps stay on the same disk as the database; copying them to another machine is left to the operator.
 
 ### [LOW] O-03: private vulnerability reporting is off on GitHub
 
@@ -77,19 +77,24 @@ Severity assumes the default configuration. Regression tests cover every item ex
 
 ## Verification
 
+Repeated on 2026-12-25 for 0.4.0.
+
 | Check | Result |
 |---|---|
 | Go tests with the race detector | API package 49 of 49 passed, none skipped; all other packages passed |
 | `go vet`, `gofmt` | Clean |
 | govulncheck v1.1.4 | No vulnerabilities found |
 | `npm audit`, all dependencies | 0 vulnerabilities |
-| Vitest | 13 of 13 passed |
-| Playwright, Chromium | 10 of 10 passed |
+| Vitest | 20 of 20 passed |
+| Playwright, Chromium | 15 of 15 passed |
+| Migrations 006 to 010 on a restored copy of the production database | Applied; no rows lost; the previous binary still starts on the new schema |
 | Webhook delivery to real Discord or Slack | Not run |
 | Password reset and alert email | Not run; no message was sent |
 | macOS and Windows sampling | Runs in CI; not checked on a developer machine |
 
 ## Deployment
+
+Done on 2026-12-25 without step 2: two-factor authentication and webhooks stay off until a key is set.
 
 1. Take a backup and note the current binaries for rollback.
 2. Set `AGENTBENCH_ENCRYPTION_KEY` in `.env` if two-factor authentication or webhooks are wanted.
