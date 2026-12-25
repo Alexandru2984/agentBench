@@ -1,0 +1,36 @@
+name: Collector platforms
+# GitHub sometimes has no free macOS runner. Kept out of CI, so that a missing
+# runner does not fail a change that cannot affect these tests.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - cmd/agentbench-collector/**
+      - internal/adapters/**
+      - internal/telemetry/**
+      - go.mod
+      - go.sum
+      - .github/workflows/collector-platforms.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: collector-platforms-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  collector-runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -v ./cmd/agentbench-collector ./internal/adapters
