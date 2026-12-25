@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
+	"net/url"
 	pathpkg "path"
 	"regexp"
 	"strings"
@@ -373,6 +374,15 @@ func (s *Server) spa(c *gin.Context) {
 	}
 	assetPath, ok := safeAssetPath(c.Request.URL.Path)
 	if !ok {
+		// "/demo/" is "/demo" typed by hand. A path that is still not clean without
+		// the slash, such as "//host/", must not become a redirect to another site.
+		if trimmed, found := strings.CutSuffix(c.Request.URL.Path, "/"); found {
+			if _, ok := safeAssetPath(trimmed); ok {
+				target := url.URL{Path: trimmed, RawQuery: c.Request.URL.RawQuery}
+				c.Redirect(http.StatusMovedPermanently, target.String())
+				return
+			}
+		}
 		respondError(c, http.StatusNotFound, "not_found", "Frontend asset not found")
 		return
 	}

@@ -76,6 +76,48 @@ func TestFrontendHTTPBehavior(t *testing.T) {
 	}
 }
 
+func TestTrailingSlashRedirect(t *testing.T) {
+	server, httpServer := setupAPI(t)
+	server.assets = fstest.MapFS{"index.html": {Data: []byte("shell")}}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	tests := []struct {
+		method, path string
+		wantStatus   int
+		wantLocation string
+	}{
+		{http.MethodGet, "/demo/", http.StatusMovedPermanently, "/demo"},
+		{http.MethodHead, "/demo/", http.StatusMovedPermanently, "/demo"},
+		{http.MethodGet, "/demo/sessions/?days=7&q=a%20b", http.StatusMovedPermanently, "/demo/sessions?days=7&q=a%20b"},
+		{http.MethodGet, "/a%3Fb%0D%0Ac/", http.StatusMovedPermanently, "/a%3Fb%0D%0Ac"},
+		{http.MethodGet, "/", http.StatusOK, ""},
+		{http.MethodGet, "/demo", http.StatusOK, ""},
+		{http.MethodGet, "//example.com/", http.StatusNotFound, ""},
+		{http.MethodGet, "/%2Fexample.com/", http.StatusNotFound, ""},
+		{http.MethodGet, "/%5Cexample.com/", http.StatusNotFound, ""},
+		{http.MethodGet, "//", http.StatusMovedPermanently, "/"},
+		{http.MethodGet, "/demo//", http.StatusNotFound, ""},
+		{http.MethodGet, "/demo/../", http.StatusNotFound, ""},
+		{http.MethodGet, "/api/v1/not-a-route/", http.StatusNotFound, ""},
+		{http.MethodPost, "/demo/", http.StatusMethodNotAllowed, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.method+" "+test.path, func(t *testing.T) {
+			request, err := http.NewRequest(test.method, httpServer.URL+test.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := client.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if location := response.Header.Get("Location"); response.StatusCode != test.wantStatus || location != test.wantLocation {
+				t.Errorf("got %d %q, want %d %q", response.StatusCode, location, test.wantStatus, test.wantLocation)
+			}
+		})
+	}
+}
+
 func TestLandingDocument(t *testing.T) {
 	server, httpServer := setupAPI(t)
 	server.cfg.PublicURL = "https://agentbench.example/"
