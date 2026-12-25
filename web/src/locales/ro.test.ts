@@ -57,10 +57,7 @@ describe('Romanian dictionary', () => {
 })
 
 describe('translation', () => {
-  beforeAll(() => {
-    globalThis.document = { documentElement: {} } as Document
-    return loadLocale('ro')
-  })
+  beforeAll(() => loadLocale('ro'))
   afterAll(() => loadLocale('en'))
 
   it('fills values and follows Romanian plural rules', () => {
