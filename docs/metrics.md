@@ -24,7 +24,7 @@ Cache-hit ratio is cache read divided by input + cache read + cache write. This 
 
 ## Deduplication and precedence
 
-Generic events use `(user, source, external_event_id)` and `(user, fingerprint)` uniqueness. OpenCode session snapshots update one cumulative observation per session. Official OpenCode daily stats take precedence over same-day snapshots. Same-session/day OTLP logs take precedence over token metrics when both sources exist. Counter delta uses stable series IDs; cumulative initial values establish baselines and lower values are resets.
+Generic events use `(user, source, external_event_id)` and `(user, fingerprint)` uniqueness. OpenCode session snapshots update one cumulative observation per session. Official OpenCode daily stats take precedence over same-day snapshots. A snapshot is one total on the day its session started, so when that day has no stats and the session continued on a day that has them, the later part is counted twice. Same-session/day OTLP logs take precedence over token metrics when both sources exist. Counter delta uses stable series IDs; cumulative initial values establish baselines and lower values are resets.
 
 ## Timing
 
