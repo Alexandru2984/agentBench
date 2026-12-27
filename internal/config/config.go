@@ -29,6 +29,7 @@ type Config struct {
 	OpenCodeGoAPIKey       string
 	EncryptionKey          string
 	AllowedRepoRoots       []string
+	LocalTelemetrySocket   string
 	MaxDBConnections       int32
 	RequestTimeout         time.Duration
 }
@@ -51,6 +52,7 @@ func Load() (Config, error) {
 		OpenCodeGoAPIKey:       os.Getenv("AGENTBENCH_OPENCODE_GO_API_KEY"),
 		EncryptionKey:          strings.TrimSpace(os.Getenv("AGENTBENCH_ENCRYPTION_KEY")),
 		AllowedRepoRoots:       split(os.Getenv("AGENTBENCH_ALLOWED_REPO_ROOTS")),
+		LocalTelemetrySocket:   os.Getenv("AGENTBENCH_LOCAL_TELEMETRY_SOCKET"),
 		MaxDBConnections:       32,
 		RequestTimeout:         10 * time.Second,
 	}

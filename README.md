@@ -337,3 +337,7 @@ Major dependencies include Gin/pgx (MIT), Go `x/crypto` (BSD-3-Clause), React/Vi
 ## Contributing and changelog
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Documentation and commit messages are English. Do not add credentials, real telemetry, private exports or agent attribution to commits.
+
+## Production runtime isolation
+
+Provision `svc-agentbench` as a non-login system user and group. After the ordinary web build and Go build, install both binaries as root-owned mode 0755 under `/opt/agentbench`, then install the two systemd templates in `deploy/`. The collector intentionally retains the owner identity for agent telemetry. Its private Unix socket permits the server to request only OpenCode snapshots, repository validation and bounded Git statistics. Configure `AGENTBENCH_LOCAL_REPO_ROOTS` on the collector for the authorized development roots. The server has no access to the owner home.

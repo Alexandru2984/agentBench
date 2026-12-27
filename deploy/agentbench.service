@@ -8,11 +8,11 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-User=micu
-Group=micu
-WorkingDirectory=/home/micu/agentbench
+User=svc-agentbench
+Group=svc-agentbench
+WorkingDirectory=/opt/agentbench
 EnvironmentFile=/home/micu/agentbench/.env
-ExecStart=/home/micu/agentbench/bin/agentbench
+ExecStart=/opt/agentbench/agentbench
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20
@@ -27,7 +27,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=yes
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
@@ -46,8 +46,7 @@ RemoveIPC=true
 SystemCallArchitectures=native
 MemoryDenyWriteExecute=true
 InaccessiblePaths=-/run/docker.sock -/run/containerd -/run/dbus/system_bus_socket
-ReadWritePaths=/home/micu/agentbench/data
-ReadWritePaths=/home/micu/.local/share/opencode/log
+Environment=AGENTBENCH_LOCAL_TELEMETRY_SOCKET=/run/agentbench-collector/collect.sock
 LogRateLimitIntervalSec=30s
 LogRateLimitBurst=1000
 

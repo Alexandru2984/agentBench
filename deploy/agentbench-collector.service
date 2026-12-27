@@ -8,13 +8,13 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=micu
-Group=micu
+Group=svc-agentbench
 WorkingDirectory=/home/micu/agentbench
 EnvironmentFile=/home/micu/agentbench/.env.collector
 Environment=AGENTBENCH_SPOOL=/home/micu/agentbench/data/collector.spool
 Environment=AGENTBENCH_OPENCODE_INTERVAL=60
 Environment=AGENTBENCH_RESOURCE_INTERVAL=30
-ExecStart=/home/micu/agentbench/bin/agentbench-collector
+ExecStart=/opt/agentbench/agentbench-collector
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=15
@@ -46,6 +46,10 @@ RemoveIPC=true
 SystemCallArchitectures=native
 MemoryDenyWriteExecute=true
 InaccessiblePaths=-/run/docker.sock -/run/containerd -/run/dbus/system_bus_socket
+RuntimeDirectory=agentbench-collector
+RuntimeDirectoryMode=0750
+Environment=AGENTBENCH_LOCAL_TELEMETRY_SOCKET=/run/agentbench-collector/collect.sock
+Environment=AGENTBENCH_LOCAL_REPO_ROOTS=/home/micu,/srv/canary
 ReadWritePaths=/home/micu/agentbench/data
 ReadWritePaths=/home/micu/.local/share/opencode/log
 LogRateLimitIntervalSec=30s

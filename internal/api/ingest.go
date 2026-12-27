@@ -332,19 +332,28 @@ func (s *Server) collectOpenCode(c *gin.Context) {
 		return
 	}
 	identity.HostID = hostID
-	runner := adapters.ExecRunner{}
-	stats, err := adapters.CollectOpenCodeStats(ctx, runner, 0)
-	if err != nil {
-		respondError(c, http.StatusBadGateway, "opencode_unavailable", "The official OpenCode stats command is unavailable")
-		return
+	var stats adapters.OpenCodeStats
+	var sessions []adapters.OpenCodeSession
+	if s.cfg.LocalTelemetrySocket != "" {
+		snapshot, err := adapters.RequestLocalTelemetry(ctx, s.cfg.LocalTelemetrySocket, adapters.LocalTelemetryRequest{Operation: "opencode"})
+		if err != nil {
+			respondError(c, http.StatusBadGateway, "opencode_unavailable", "The local telemetry collector is unavailable")
+			return
+		}
+		stats, sessions = snapshot.Stats, snapshot.Sessions
+	} else {
+		runner := adapters.ExecRunner{}
+		stats, err = adapters.CollectOpenCodeStats(ctx, runner, 0)
+		if err == nil {
+			sessions, err = adapters.CollectOpenCodeSessions(ctx, runner, 100)
+		}
+		if err != nil {
+			respondError(c, http.StatusBadGateway, "opencode_unavailable", "The official OpenCode telemetry is unavailable")
+			return
+		}
 	}
 	if err := s.persistOpenCodeStats(ctx, identity, stats); err != nil {
 		respondError(c, http.StatusBadRequest, "opencode_import_failed", "Unable to normalize OpenCode stats")
-		return
-	}
-	sessions, err := adapters.CollectOpenCodeSessions(ctx, runner, 100)
-	if err != nil {
-		respondError(c, http.StatusBadGateway, "opencode_unavailable", "The official OpenCode session API is unavailable")
 		return
 	}
 	accepted, err := s.persistOpenCodeSessions(ctx, identity, sessions)

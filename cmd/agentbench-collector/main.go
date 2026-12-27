@@ -71,6 +71,15 @@ func run(logger *slog.Logger) error {
 	c := &collector{server: server, token: token, client: &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, MaxIdleConns: 2, IdleConnTimeout: 60 * time.Second}}, spool: buffer, logger: logger, resources: newResourceSampler()}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	brokerErrors := make(chan error, 1)
+	if socket := os.Getenv("AGENTBENCH_LOCAL_TELEMETRY_SOCKET"); socket != "" {
+		roots := strings.Split(os.Getenv("AGENTBENCH_LOCAL_REPO_ROOTS"), ",")
+		go func() {
+			if err := adapters.ServeLocalTelemetry(ctx, socket, roots, adapters.ExecRunner{}); err != nil {
+				brokerErrors <- err
+			}
+		}()
+	}
 	c.heartbeat(ctx, "")
 	c.flush(ctx)
 	if os.Getenv("AGENTBENCH_OPENCODE_ENABLED") != "false" {
@@ -89,6 +98,8 @@ func run(logger *slog.Logger) error {
 	defer flushTicker.Stop()
 	for {
 		select {
+		case err := <-brokerErrors:
+			return fmt.Errorf("local telemetry socket: %w", err)
 		case <-ctx.Done():
 			c.heartbeat(context.Background(), "collector shutting down")
 			return nil
