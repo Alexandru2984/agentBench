@@ -24,21 +24,12 @@ func RegisteredRepository(input string, allowedRoots []string) (string, error) {
 	if strings.HasPrefix(resolved, "-") {
 		return "", errors.New("invalid path")
 	}
-	if len(allowedRoots) > 0 && !pathWithinRoots(resolved, allowedRoots) {
-		return "", errors.New("repository path is outside allowed roots")
+	// Standalone installations can omit an allowlist. The privileged local
+	// telemetry collector always requires explicitly configured roots.
+	if len(allowedRoots) == 0 {
+		allowedRoots = []string{filepath.VolumeName(resolved) + string(filepath.Separator)}
 	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.IsDir() {
-		return "", errors.New("not a directory")
-	}
-	if _, err := os.Stat(filepath.Join(resolved, ".git")); err != nil {
-		return "", errors.New("not a Git work tree")
-	}
-	return resolved, nil
-}
-
-func pathWithinRoots(target string, roots []string) bool {
-	for _, root := range roots {
+	for _, root := range allowedRoots {
 		if !filepath.IsAbs(root) {
 			continue
 		}
@@ -46,12 +37,24 @@ func pathWithinRoots(target string, roots []string) bool {
 		if err != nil {
 			continue
 		}
-		rel, err := filepath.Rel(resolvedRoot, target)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
+		rel, err := filepath.Rel(resolvedRoot, resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		// Root.Stat enforces confinement even if a path component is replaced
+		// with a symlink between canonicalization and the metadata lookup.
+		scope, err := os.OpenRoot(resolvedRoot)
+		if err != nil {
+			continue
+		}
+		info, statErr := scope.Stat(rel)
+		_, gitErr := scope.Stat(filepath.Join(rel, ".git"))
+		_ = scope.Close()
+		if statErr == nil && info.IsDir() && gitErr == nil {
+			return resolved, nil
 		}
 	}
-	return false
+	return "", errors.New("repository is not a Git work tree within allowed roots")
 }
 
 type GitStats struct {
