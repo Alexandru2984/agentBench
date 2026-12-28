@@ -87,7 +87,8 @@ server {
         proxy_read_timeout 30s;
     }
 
-    access_log /var/log/nginx/agentbench.access.log;
+    access_log /var/log/nginx/agentbench.access.log combined_private;
+    access_log /var/log/nginx/vhost-access.log vhost_extended;
     error_log /var/log/nginx/agentbench.error.log warn;
 }
 
