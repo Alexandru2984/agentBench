@@ -36,6 +36,7 @@ type collector struct {
 	spool        *spool
 	logger       *slog.Logger
 	resources    *resourceSampler
+	openCode     backoff
 	retryAttempt int
 	nextRetry    time.Time
 }
@@ -131,12 +132,41 @@ func durationEnv(key string, fallback time.Duration) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
+// backoff spaces out attempts after consecutive failures. An OpenCode command that finds no
+// shared server starts its own, which is far too expensive to repeat every few seconds.
+type backoff struct {
+	failures int
+	next     time.Time
+}
+
+const maxOpenCodeBackoff = 15 * time.Minute
+
+func (b *backoff) ready(now time.Time) bool { return !now.Before(b.next) }
+
+func (b *backoff) record(now time.Time, err error) {
+	if err == nil {
+		*b = backoff{}
+		return
+	}
+	delay := maxOpenCodeBackoff
+	if b.failures < 4 {
+		delay = time.Minute << b.failures
+	}
+	b.failures++
+	b.next = now.Add(delay)
+}
+
+// collectOpenCode sends cumulative counters, so a delayed run loses no data.
 func (c *collector) collectOpenCode(ctx context.Context) {
+	if !c.openCode.ready(time.Now()) {
+		return
+	}
 	runCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	stats, err := adapters.CollectOpenCodeStats(runCtx, adapters.ExecRunner{}, 0)
+	c.openCode.record(time.Now(), err)
 	if err != nil {
-		c.logger.Warn("OpenCode stats collection failed", "error", err)
+		c.logger.Warn("OpenCode stats collection failed", "error", err, "retry_at", c.openCode.next.UTC())
 		return
 	}
 	_, offsetSeconds := time.Now().Zone()
@@ -145,6 +175,7 @@ func (c *collector) collectOpenCode(ctx context.Context) {
 	statsBody, _ := json.Marshal(stats)
 	c.spool.add(envelope{Path: "/api/v1/ingest/opencode/stats", Body: statsBody, Count: 1})
 	sessions, err := adapters.CollectOpenCodeSessions(runCtx, adapters.ExecRunner{}, 1)
+	c.openCode.record(time.Now(), err)
 	if err != nil {
 		c.logger.Warn("OpenCode session collection failed", "error", err)
 		return

@@ -10,11 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Alexandru2984/agentbench/internal/adapters"
 )
 
 type resourceSampler struct {
@@ -25,6 +26,7 @@ type resourceSampler struct {
 	lastAgentCPU    uint64
 	agentPID        int
 	agentStartTicks uint64
+	agentLookup     backoff
 }
 
 func newResourceSampler() *resourceSampler { return &resourceSampler{} }
@@ -74,7 +76,7 @@ func (s *resourceSampler) Sample(ctx context.Context) (resourceSample, error) {
 		}
 		sample.ProcessCount = &count
 	}
-	if pid, err := openCodePID(ctx); err == nil {
+	if pid, err := s.openCodePID(ctx); err == nil {
 		agentCPU, rss, startTicks, err := processStats(pid)
 		if err == nil {
 			sample.AgentRSSBytes = &rss
@@ -169,13 +171,27 @@ func loadAverage() (float64, error) {
 	return strconv.ParseFloat(fields[0], 64)
 }
 
-func openCodePID(ctx context.Context) (int, error) {
-	binary := os.Getenv("AGENTBENCH_OPENCODE_BINARY")
-	if binary == "" {
-		binary = "opencode"
+// openCodePID asks OpenCode for its shared server once and then follows that process. The
+// start time tells a reused PID apart.
+func (s *resourceSampler) openCodePID(ctx context.Context) (int, error) {
+	if s.agentPID > 0 {
+		if _, _, startTicks, err := processStats(s.agentPID); err == nil && startTicks == s.agentStartTicks {
+			return s.agentPID, nil
+		}
+		s.agentPID = 0
 	}
-	command := exec.CommandContext(ctx, binary, "api", "get", "/api/info")
-	output, err := command.Output()
+	if !s.agentLookup.ready(time.Now()) {
+		return 0, errors.New("shared OpenCode PID unavailable")
+	}
+	pid, err := lookUpOpenCodePID(ctx)
+	s.agentLookup.record(time.Now(), err)
+	return pid, err
+}
+
+func lookUpOpenCodePID(ctx context.Context) (int, error) {
+	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	output, err := adapters.ExecRunner{}.Run(runCtx, "api", "get", "/api/info")
 	if err != nil {
 		return 0, err
 	}

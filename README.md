@@ -230,6 +230,8 @@ AGENTBENCH_OPENCODE_ENABLED=true
 AGENTBENCH_RESOURCES_ENABLED=true
 ```
 
+While OpenCode is unavailable, the collector retries after 1, 2, 4, 8 and then every 15 minutes. The counters are cumulative, so nothing is lost.
+
 Remote servers require HTTPS; plain HTTP is accepted only on loopback. The spool contains only normalized allowlisted telemetry, is capped at 2,000 events and uses mode `0600`. Batches contain at most 100 events. Payloads the server calls invalid (400, 413, 415, 422) are logged by category and dropped. Everything else, including a refused credential, a full queue and network failures, stays queued for retry.
 
 Collector credentials cannot authenticate to dashboard APIs and can be rotated or revoked independently. There is no remote shell, remote install, SSH key or host root requirement.
