@@ -22,7 +22,7 @@ Normal bodies are limited to 1 MiB, ingestion/OTLP to 4 MiB. Date ranges use `YY
 - `POST /auth/password` — changes password and revokes all sessions.
 - `POST /auth/password-reset/request`, `POST /auth/password-reset/confirm` — one-time password recovery.
 - `GET /auth/security-events` — current user's security history.
-- `/auth/2fa` — state, setup, confirmation, new recovery codes and removal. Changes need the current password; available when `AGENTBENCH_ENCRYPTION_KEY` is set.
+- `GET /auth/2fa`, `POST /auth/2fa/setup`, `/auth/2fa/enable`, `/auth/2fa/recovery-codes`, `/auth/2fa/disable` — state, setup, confirmation, new recovery codes and removal. Changes need the current password; available when `AGENTBENCH_ENCRYPTION_KEY` is set.
 
 Cookie-authenticated mutations require `X-CSRF-Token` and pass same-origin (`Origin`/`Sec-Fetch-Site`) validation. Sign-in is limited per account and network (10 in 10 minutes) and per account (60 in 10 minutes); bootstrap and password reset have their own limits.
 
@@ -72,6 +72,7 @@ A summary never contains project, host or session names. Model names and cost ar
 - `POST /collectors/:id/rotate` — replaces the credential; the old one stops working at once.
 - `POST /hosts`
 - `GET /integrations`, `POST /integrations/opencode/collect`
+- `POST /integrations/opencode-go/refresh` — administrators only; reads the official OpenCode Go usage and stores a five-hour, a weekly and a monthly snapshot for the subscription in `subscription_id`. Returns 503 without `AGENTBENCH_OPENCODE_GO_API_KEY` and 502 when the provider cannot be read.
 - `POST /imports` — multipart `file`, `source`, `preview`; maximum 4 MiB.
 - `GET /imports`
 - `GET/POST /quality-reports`, `DELETE /quality-reports/:id` — bounded JUnit/LCOV/SARIF multipart summaries and history.
