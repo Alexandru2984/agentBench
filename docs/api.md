@@ -72,7 +72,7 @@ A summary never contains project, host or session names. Model names and cost ar
 - `POST /collectors/:id/rotate` — replaces the credential; the old one stops working at once.
 - `POST /hosts`
 - `GET /integrations`, `POST /integrations/opencode/collect`
-- `POST /integrations/opencode-go/refresh` — administrators only; reads the quota of the subscription in `subscription_id` from the official OpenCode Go endpoint. Returns 503 without `AGENTBENCH_OPENCODE_GO_API_KEY` and 502 when the provider cannot be read.
+- `POST /integrations/opencode-go/refresh` — administrators only; reads the official OpenCode Go usage and stores a five-hour, a weekly and a monthly snapshot for the subscription in `subscription_id`. Returns 503 without `AGENTBENCH_OPENCODE_GO_API_KEY` and 502 when the provider cannot be read.
 - `POST /imports` — multipart `file`, `source`, `preview`; maximum 4 MiB.
 - `GET /imports`
 - `GET/POST /quality-reports`, `DELETE /quality-reports/:id` — bounded JUnit/LCOV/SARIF multipart summaries and history.
