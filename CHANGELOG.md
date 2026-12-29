@@ -7,6 +7,8 @@ All notable changes are documented here in English.
 ### Fixed
 
 - Page addresses with a slash at the end, such as `/demo/`, open the page instead of returning 404.
+- The collector waits 1 to 15 minutes between attempts while OpenCode is unavailable, and asks for its process ID once instead of every 30 seconds. Each attempt started a new OpenCode server.
+- The process ID lookup no longer passes the collector token to OpenCode and stops after 20 seconds.
 
 ## 0.4.0 — 2026-12-25
 
