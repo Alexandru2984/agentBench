@@ -9,6 +9,8 @@ All notable changes are documented here in English.
 - Page addresses with a slash at the end, such as `/demo/`, open the page instead of returning 404.
 - The collector waits 1 to 15 minutes between attempts while OpenCode is unavailable, and asks for its process ID once instead of every 30 seconds. Each attempt started a new OpenCode server.
 - The process ID lookup no longer passes the collector token to OpenCode and stops after 20 seconds.
+- A process that an OpenCode command leaves behind is stopped with it. Before, it could keep the collector waiting past every timeout and delay its shutdown.
+- Tests can no longer start the OpenCode installation of the machine they run on.
 
 ## 0.4.0 — 2026-12-25
 
