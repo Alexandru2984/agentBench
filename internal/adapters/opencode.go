@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -115,7 +116,13 @@ func (runner ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error
 	command.Stderr = io.Discard // stderr may contain paths or operational details; do not log it.
 	var stdout bytes.Buffer
 	command.Stdout = &boundedWriter{buffer: &stdout, remaining: maxOpenCodeOutput}
-	if err := command.Run(); err != nil {
+	// These are one-shot commands. A child that they leave behind must neither outlive them nor
+	// keep Run waiting for the output pipe it inherited.
+	command.WaitDelay = 2 * time.Second
+	killGroup := ownProcessGroup(command)
+	err := command.Run()
+	killGroup()
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return nil, fmt.Errorf("official OpenCode command failed: %w", err)
 	}
 	return stdout.Bytes(), nil
